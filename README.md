@@ -1,14 +1,44 @@
+<div align="center">
+
 # FractionCore
 
-**A modular guild engine for Paper servers, built for Fraction Guild Clans v2.0.**
+**Modular guilds, territory protection and persistent gameplay for Minecraft Paper servers.**
 
-FractionCore provides guild creation and management, member ranks, invitations and join requests, guild relations, homes, chat/nameplate tags, and configurable cuboid protection. It uses modern Paper APIs, Adventure components, asynchronous database access, and versioned schema migrations.
+Built for **Fraction Guild Clans v2.0** · Designed around modular architecture and modern Paper APIs.
 
-[Features](#features) · [Requirements](#requirements) · [Installation](#installation) · [Commands](#commands) · [Building](#building-from-source) · [Testing](#testing) · [Documentation](#documentation)
+![Version](https://img.shields.io/badge/version-0.0.3-2563eb?style=flat-square)
+![Paper](https://img.shields.io/badge/Paper-1.20.6-22c55e?style=flat-square)
+![Java](https://img.shields.io/badge/Java-21-f97316?style=flat-square&logo=openjdk&logoColor=white)
+![Gradle](https://img.shields.io/badge/Gradle-9.5.1-02303A?style=flat-square&logo=gradle)
+![Status](https://img.shields.io/badge/status-development%20preview-eab308?style=flat-square)
+![License](https://img.shields.io/badge/license-proprietary-64748b?style=flat-square)
 
-> **Project status:** development preview `0.0.3`. The guild, cuboid, language, and database modules contain implemented gameplay/runtime behavior. Other registered modules are primarily lifecycle and configuration placeholders; their advertised features are not yet complete.
+[**Releases**](../../releases) · [**Features**](#features) · [**Installation**](#installation) · [**Commands**](#commands) · [**Documentation**](#documentation)
+
+</div>
+
+---
+
+## Overview
+
+FractionCore is a modular Minecraft plugin that provides the foundation for guild-based gameplay on Paper servers. It combines guild management, player relations, territory protection and database-backed persistence in a single, configurable system.
+
+The project uses the Paper command lifecycle API, Adventure components, asynchronous database operations and versioned schema migrations. Each module has its own lifecycle and configuration, allowing server administrators to control which components are enabled.
+
+> [!IMPORTANT]
+> **Development preview — v0.0.3.** Guild gameplay, cuboid protection, persistence and localization are implemented. The remaining modules are development placeholders, not production-ready features. Test the plugin in a separate environment before deploying it to a live server.
 
 ## Features
+
+| Guilds | Territory protection | Server infrastructure |
+| :--- | :--- | :--- |
+| Creation and member management | Configurable cuboid flags | Modular configuration |
+| Five guild ranks | Relation-aware access rules | SQLite, MySQL and PostgreSQL |
+| Alliances and enemies | TNT and friendly-fire flags | Asynchronous database operations |
+| Guild homes and tags | Localized denial messages | English and Polish localization |
+
+<details>
+<summary><strong>Explore all implemented features</strong></summary>
 
 ### Guild management
 
@@ -27,7 +57,7 @@ FractionCore provides guild creation and management, member ranks, invitations a
 - In-memory cuboid, membership, and relation lookups on event hot paths.
 - Localized denial messages and configurable post-explosion build cooldown.
 
-### Platform and persistence
+### Platform & persistence
 
 - Paper Brigadier commands registered through the command lifecycle API.
 - Adventure Components, MiniMessage, and legacy color-code support.
@@ -38,18 +68,27 @@ FractionCore provides guild creation and management, member ranks, invitations a
 - English and Polish language files with fallback handling.
 - Central and per-module YAML configuration with default merging.
 
-### Module status
+</details>
 
-| Module | Current status |
-|--------|----------------|
-| `guild` | Implemented guild gameplay |
-| `cuboid` | Implemented territory flags and protection |
-| `database` | Implemented persistence and migrations |
-| `lang` | Implemented localization |
-| `economy`, `egg`, `ranking`, `gui`, `tab`, `map`, `backup` | Lifecycle/configuration placeholders |
-| `villagers`, `webhook` | Placeholders, disabled by default |
+## Module status
 
-An enabled placeholder module does not indicate that its advertised gameplay is ready.
+| Module | Status | Scope |
+| :--- | :--- | :--- |
+| `guild` | ✅ Implemented | Guild gameplay and management |
+| `cuboid` | ✅ Implemented | Territory flags and protection |
+| `database` | ✅ Implemented | Persistence and schema migrations |
+| `lang` | ✅ Implemented | Localization and message handling |
+| `economy` | 🚧 Placeholder | Lifecycle and configuration |
+| `egg` | 🚧 Placeholder | Lifecycle and configuration |
+| `ranking` | 🚧 Placeholder | Lifecycle and configuration |
+| `gui` | 🚧 Placeholder | Lifecycle and configuration |
+| `tab` | 🚧 Placeholder | Lifecycle and configuration |
+| `map` | 🚧 Placeholder | Lifecycle and configuration |
+| `backup` | 🚧 Placeholder | Lifecycle and configuration |
+| `villagers` | ⏸️ Disabled by default | Placeholder |
+| `webhook` | ⏸️ Disabled by default | Placeholder |
+
+Enabling a placeholder module does not make its advertised gameplay available. PlaceholderAPI integration is planned but not implemented.
 
 ## Requirements
 
@@ -62,11 +101,12 @@ An enabled placeholder module does not indicate that its advertised gameplay is 
 | Database driver | The JDBC driver for the selected database must be available on the server classpath |
 | Optional integration | PlugMan, only for `/guild admin plugin reload` |
 
-Paper and JDBC drivers are `compileOnly` dependencies and are **not bundled** in the plugin JAR. PlaceholderAPI integration is planned, not currently implemented.
+> [!NOTE]
+> Paper and JDBC drivers are `compileOnly` dependencies and are **not bundled** in the plugin JAR. Ensure the selected JDBC driver is available, even when using SQLite.
 
 ## Installation
 
-1. Download `FractionCore-0.0.3.jar` from [Releases](../../releases), or build it from source.
+1. Download `FractionCore-0.0.3.jar` from [Releases](../../releases) if available, or [build it from source](#building-from-source).
 2. Copy the JAR into the server's `plugins/` directory.
 3. Ensure that the appropriate JDBC driver is available on the server classpath, including when SQLite is selected.
 4. Back up any existing database and configuration before upgrading.
@@ -114,7 +154,10 @@ modules:
     enabled: true
 ```
 
-Do not commit production configurations or real database credentials. SQLite uses a Hikari pool size of one; MySQL and PostgreSQL use the configured pool size.
+> [!CAUTION]
+> Never commit production configurations or real database credentials.
+
+ SQLite uses a Hikari pool size of one; MySQL and PostgreSQL use the configured pool size.
 
 ### Module configuration
 
@@ -128,13 +171,30 @@ Translations are stored in `plugins/FractionCore/lang/`. Message resolution foll
 active language → en_US → raw message key
 ```
 
-Update both bundled language files when adding messages to the project. `/guild admin lang reset` deletes and regenerates language files, so it also removes local translation edits.
+Update both bundled language files when adding messages to the project.
+
+> [!WARNING]
+> `/guild admin lang reset` deletes and regenerates language files. Back up custom translations before using it.
 
 ## Commands
 
 The root command is `/guild`, with `/g` as an alias. Arguments in `<angle brackets>` are required; arguments in `[square brackets]` are optional.
 
-### Guild creation and information
+### Quick reference
+
+| Command | Action |
+| :--- | :--- |
+| `/guild help` | Discover available commands |
+| `/guild create <name> <tag>` | Start guild creation |
+| `/guild create confirm` | Confirm guild creation |
+| `/guild invite <player>` | Invite a player |
+| `/guild join <tag>` | Join or request to join a guild |
+| `/guild home` | Teleport to the guild home |
+| `/guild cuboidflag` | View cuboid flags |
+| `/guild admin module list` | View module states |
+
+<details>
+<summary><strong>Guild creation and information — full command and permission reference</strong></summary>
 
 | Command | Permission | Description |
 |---------|------------|-------------|
@@ -143,7 +203,10 @@ The root command is `/guild`, with `/g` as an alias. Arguments in `<angle bracke
 | `/guild info [tag]` | `fractioncore.command.guild` | Show guild information |
 | `/guild help [category]` | `fractioncore.command.guild` | Show help |
 
-### Membership and ranks
+</details>
+
+<details>
+<summary><strong>Membership and ranks — full command and permission reference</strong></summary>
 
 | Command | Permission | Description |
 |---------|------------|-------------|
@@ -163,7 +226,10 @@ The root command is `/guild`, with `/g` as an alias. Arguments in `<angle bracke
 | `/guild joinaccept <player>` | `guild.user.joinaccept` | Accept a join request |
 | `/guild joindecline <player>` | `guild.user.joindecline` | Decline a join request |
 
-### Settings and relations
+</details>
+
+<details>
+<summary><strong>Settings and relations — full command and permission reference</strong></summary>
 
 | Command | Permission | Description |
 |---------|------------|-------------|
@@ -181,7 +247,10 @@ The root command is `/guild`, with `/g` as an alias. Arguments in `<angle bracke
 | `/guild disband` | `guild.user.disband` | Start disband confirmation |
 | `/guild disband confirm` | `guild.user.disband` | Confirm disbanding |
 
-### Administration
+</details>
+
+<details>
+<summary><strong>Administration — full command and permission reference</strong></summary>
 
 | Command | Permission | Description |
 |---------|------------|-------------|
@@ -194,6 +263,8 @@ The root command is `/guild`, with `/g` as an alias. Arguments in `<angle bracke
 | `/guild admin reload` | `fractioncore.admin.reload` | Reload configuration and modules |
 | `/guild admin debug <true\|false>` | `fractioncore.admin.debug` | Toggle debug logging |
 | `/guild admin plugin reload` | `fractioncore.admin.plugin.reload` | Reload through PlugMan |
+
+</details>
 
 `fractioncore.command.guild` and `guild.user.*` default to `true`. Administrative permissions default to `op`. Rank checks are also enforced in guild service logic and are not replaced by Bukkit permissions.
 
@@ -258,6 +329,8 @@ FractionCore/
 
 ## Documentation
 
+Detailed references for server administrators and developers are available in the repository.
+
 - [Guild system reference](docs/GUILD_SYSTEM.md) — detailed Polish gameplay and command reference.
 - [Manual testing guide](docs/TESTING.md) — step-by-step verification in Polish.
 - [Architecture](docs/ARCHITECTURE.md) — modules, data flow, threading, and caches.
@@ -267,6 +340,8 @@ FractionCore/
 - [Changelog](CHANGELOG.md) — release history.
 
 ## Technology stack
+
+![Java](https://img.shields.io/badge/Java-21-f97316?style=flat-square&logo=openjdk) ![Paper](https://img.shields.io/badge/Paper-API-22c55e?style=flat-square) ![SQLite](https://img.shields.io/badge/SQLite-003B57?style=flat-square&logo=sqlite) ![MySQL](https://img.shields.io/badge/MySQL-4479A1?style=flat-square&logo=mysql&logoColor=white) ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-4169E1?style=flat-square&logo=postgresql&logoColor=white)
 
 | Layer | Technology |
 |-------|------------|
@@ -278,8 +353,20 @@ FractionCore/
 | Build | Gradle 9.5.1, Kotlin DSL |
 | Tests | JUnit Jupiter 5.11.0, Mockito 5.14.0 |
 
-## License and author
+## License & author
 
 FractionCore is proprietary software. Redistribution or modification without the author's permission is prohibited unless otherwise stated in a dedicated license.
 
-**Author:** [Ljimex](https://github.com/Ljimex)
+For bug reports or feature suggestions, use the repository's [Issues](../../issues) section if enabled. For licensing or redistribution requests, contact the author.
+
+---
+
+<div align="center">
+
+**FractionCore** · Fraction Guild Clans v2.0
+
+Developed by [Ljimex](https://github.com/Ljimex)
+
+[Back to top](#fractioncore)
+
+</div>
