@@ -12,8 +12,8 @@ import java.util.concurrent.ConcurrentHashMap;
  * In-memory cache mapping online players to their guild affiliation and rank.
  * <p>
  * Cuboid checks call this cache instead of hitting the database on every
- * block break/place/interact. Entries are populated lazily and refreshed
- * when {@link #refresh(UUID)} is invoked (e.g. on login/logout/guild changes).
+ * block break/place/interact. Entries are loaded before login and refreshed
+ * through {@link #refresh(UUID, PlayerData)} when guild membership changes.
  */
 public final class PlayerGuildCache {
 

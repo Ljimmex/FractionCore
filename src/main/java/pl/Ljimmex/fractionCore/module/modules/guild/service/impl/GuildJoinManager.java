@@ -108,17 +108,10 @@ public class GuildJoinManager {
                         .with("guild", guild.getName())
                         .with("tag", guild.getTag()));
         for (Player online : Bukkit.getOnlinePlayers()) {
-            try {
-                Optional<PlayerData> dataOpt = context.playerDao.findByUuid(online.getUniqueId());
-                if (dataOpt.isEmpty() || !guild.getId().equals(dataOpt.get().getGuildId())) {
-                    continue;
-                }
-                if (context.isLeaderOrCoLeader(dataOpt.get().getRank())) {
-                    online.sendMessage(message);
-                }
-            } catch (SQLException e) {
-                context.plugin.getLogger().severe("Failed to notify leader of join request: " + e.getMessage());
-            }
+            context.getPlayerGuildCache().get(online.getUniqueId())
+                    .filter(entry -> guild.getId().equals(entry.guildId()))
+                    .filter(entry -> context.isLeaderOrCoLeader(entry.rank()))
+                    .ifPresent(entry -> online.sendMessage(message));
         }
     }
 
@@ -206,11 +199,19 @@ public class GuildJoinManager {
 
     JoinCheckResult canJoinGuild(Player player, UUID guildId) {
         try {
-            PlayerData data = context.getOrCreatePlayerData(player);
+            return canJoinGuild(player.getUniqueId(), context.getOrCreatePlayerData(player), guildId);
+        } catch (SQLException e) {
+            context.plugin.getLogger().severe("Failed to load player join requirements: " + e.getMessage());
+            return new JoinCheckResult(false, "guild.create.error_generic");
+        }
+    }
+
+    JoinCheckResult canJoinGuild(UUID playerId, PlayerData data, UUID guildId) {
+        try {
             if (data.getGuildId() != null) {
                 return new JoinCheckResult(false, "guild.join.error_already_in_guild");
             }
-            if (context.guildBanDao.exists(guildId, player.getUniqueId())) {
+            if (context.guildBanDao.exists(guildId, playerId)) {
                 return new JoinCheckResult(false, "guild.join.error_banned");
             }
             long leftAt = data.getLeftGuildAt();

@@ -78,7 +78,7 @@ public class GuildContext {
         this.guildConfig = guildConfig;
         this.langManager = langManager;
         this.relationManager = new GuildRelationManager(this);
-        this.tagManager = new GuildTagManager(playerDao, guildDao, guildConfig, relationManager);
+        this.tagManager = new GuildTagManager(plugin, databaseExecutor, playerDao, guildDao, guildConfig, relationManager);
         this.playerGuildCache = new PlayerGuildCache();
         this.cuboidManager = new CuboidManager(this);
     }
@@ -171,17 +171,17 @@ public class GuildContext {
     }
 
     public void broadcastToGuild(UUID guildId, Component message, Player exclude) {
-        try {
-            List<PlayerData> members = playerDao.findByGuild(guildId);
-            for (PlayerData member : members) {
-                Player online = Bukkit.getPlayer(member.getUuid());
-                if (online == null || (exclude != null && online.getUniqueId().equals(exclude.getUniqueId()))) {
-                    continue;
-                }
+        UUID excludedId = exclude != null ? exclude.getUniqueId() : null;
+        for (Player online : Bukkit.getOnlinePlayers()) {
+            if (online.getUniqueId().equals(excludedId)) {
+                continue;
+            }
+            boolean member = playerGuildCache.get(online.getUniqueId())
+                    .map(entry -> guildId.equals(entry.guildId()))
+                    .orElse(false);
+            if (member) {
                 online.sendMessage(message);
             }
-        } catch (SQLException e) {
-            plugin.getLogger().severe("Failed to broadcast to guild: " + e.getMessage());
         }
     }
 
@@ -198,16 +198,6 @@ public class GuildContext {
     }
 
     public Optional<PlayerData> resolveTargetData(String name) throws SQLException {
-        Player online = Bukkit.getPlayerExact(name);
-        if (online != null) {
-            Optional<PlayerData> data = playerDao.findByUuid(online.getUniqueId());
-            if (data.isPresent()) {
-                return data;
-            }
-            PlayerData created = new PlayerData(online.getUniqueId(), online.getName(), null, null, 0, 0, 0, 1000, 0, 0);
-            playerDao.save(created);
-            return Optional.of(created);
-        }
         return playerDao.findByName(name);
     }
 

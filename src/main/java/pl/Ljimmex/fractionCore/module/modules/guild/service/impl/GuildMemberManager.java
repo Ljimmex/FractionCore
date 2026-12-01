@@ -70,8 +70,24 @@ public class GuildMemberManager {
         return inviteManager.declineInvite(player, tag);
     }
 
+    public CompletableFuture<GuildInviteManager.InviteActionResult> declineInviteAsync(Player player, String tag) {
+        return inviteManager.declineInviteAsync(player, tag);
+    }
+
+    public void applyDeclineInviteEffects(Player player, GuildInviteManager.InviteActionResult result) {
+        inviteManager.applyDeclineInviteEffects(player, result);
+    }
+
     public boolean cancelInvites(Player player) {
         return inviteManager.cancelInvites(player);
+    }
+
+    public CompletableFuture<GuildInviteManager.InviteActionResult> cancelInvitesAsync(Player player) {
+        return inviteManager.cancelInvitesAsync(player);
+    }
+
+    public void applyCancelInvitesEffects(Player player, GuildInviteManager.InviteActionResult result) {
+        inviteManager.applyCancelInvitesEffects(player, result);
     }
 
     // ============================================================
@@ -206,12 +222,12 @@ public class GuildMemberManager {
         return requestManager.sendRequestListAsync(player);
     }
 
-    public boolean acceptJoinRequest(Player player, String targetName) {
-        return requestManager.acceptJoinRequest(player, targetName);
+    public CompletableFuture<GuildRequestManager.AcceptRequestResult> acceptJoinRequestAsync(Player player, String targetName) {
+        return requestManager.acceptJoinRequestAsync(player, targetName);
     }
 
-    public boolean declineJoinRequest(Player player, String targetName) {
-        return requestManager.declineJoinRequest(player, targetName);
+    public CompletableFuture<GuildRequestManager.DeclineRequestResult> declineJoinRequestAsync(Player player, String targetName) {
+        return requestManager.declineJoinRequestAsync(player, targetName);
     }
 
     // ============================================================

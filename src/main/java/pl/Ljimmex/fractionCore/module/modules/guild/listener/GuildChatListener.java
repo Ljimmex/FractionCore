@@ -85,19 +85,9 @@ public class GuildChatListener implements Listener {
         event.renderer((source, sourceDisplayName, message, viewer) -> {
             UUID viewerGuildId = null;
             if (viewer instanceof Player viewerPlayer) {
-                Optional<PlayerGuildCache.Entry> cached = playerGuildCache.get(viewerPlayer.getUniqueId());
-                if (cached.isPresent()) {
-                    viewerGuildId = cached.get().guildId();
-                } else {
-                    try {
-                        Optional<PlayerData> viewerDataOpt = playerDao.findByUuid(viewerPlayer.getUniqueId());
-                        if (viewerDataOpt.isPresent()) {
-                            viewerGuildId = viewerDataOpt.get().getGuildId();
-                        }
-                    } catch (SQLException e) {
-                        plugin.getLogger().warning("Failed to resolve viewer guild for chat: " + e.getMessage());
-                    }
-                }
+                viewerGuildId = playerGuildCache.get(viewerPlayer.getUniqueId())
+                        .map(PlayerGuildCache.Entry::guildId)
+                        .orElse(null);
             }
             boolean sameGuild = sourceGuildId.equals(viewerGuildId);
             Component prefix = buildPrefix(format, player, guild, rank, viewerGuildId, sameGuild);
@@ -108,7 +98,7 @@ public class GuildChatListener implements Listener {
     private Component buildPrefix(String format, Player player, Guild guild, GuildRank rank, UUID viewerGuildId, boolean includeRankLetter) {
         String rankLetter = getRankLetter(rank);
         String rankLetterPart = includeRankLetter ? getRankLetterColor(rank) + "[" + rankLetter + "]<reset>" : "";
-        String tagColor = relationManager.getColor(viewerGuildId, guild.getId());
+        String tagColor = relationManager.getCachedColor(viewerGuildId, guild.getId());
         String processed = format
                 .replace("{tag}", tagColor + guild.getTag() + closeColorTag(tagColor))
                 .replace("{guild}", guild.getName())

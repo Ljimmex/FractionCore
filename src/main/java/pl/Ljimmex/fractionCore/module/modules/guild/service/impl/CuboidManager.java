@@ -1,7 +1,6 @@
 package pl.Ljimmex.fractionCore.module.modules.guild.service.impl;
 
 import org.bukkit.Location;
-import org.bukkit.World;
 import org.bukkit.entity.Player;
 import pl.Ljimmex.fractionCore.cuboid.model.CuboidAction;
 import pl.Ljimmex.fractionCore.cuboid.model.CuboidFlagType;
@@ -118,10 +117,10 @@ public class CuboidManager {
     // Cuboid lifecycle
     // ============================================================
 
-    public CuboidData createDefaultCuboid(UUID guildId, World world, Location center, int radius) {
+    public CuboidData createDefaultCuboid(UUID guildId, String worldName, Location center, int radius) {
         CuboidData cuboid = new CuboidData(
                 guildId,
-                world.getName(),
+                worldName,
                 center.getBlockX(),
                 center.getBlockY(),
                 center.getBlockZ(),
@@ -296,37 +295,10 @@ public class CuboidManager {
             if (playerGuildId.equals(cuboidGuildId)) {
                 return entry.rank() == GuildRank.LEADER ? AccessLevel.LEADER : AccessLevel.MEMBER;
             }
-            if (context.relationManager.getRelationType(playerGuildId, cuboidGuildId) == RelationType.ALLY) {
+            if (context.relationManager.getCachedRelationType(playerGuildId, cuboidGuildId) == RelationType.ALLY) {
                 return AccessLevel.ALLY;
             }
             return AccessLevel.OUTSIDER;
-        }
-
-        Optional<PlayerData> dataOpt;
-        try {
-            dataOpt = context.playerDao.findByUuid(player.getUniqueId());
-        } catch (SQLException e) {
-            context.plugin.getLogger().warning("Failed to resolve player data for cuboid check: " + e.getMessage());
-            return AccessLevel.OUTSIDER;
-        }
-
-        if (dataOpt.isEmpty()) {
-            return AccessLevel.OUTSIDER;
-        }
-
-        PlayerData data = dataOpt.get();
-        context.getPlayerGuildCache().refresh(player.getUniqueId(), data);
-        UUID playerGuildId = data.getGuildId();
-
-        if (playerGuildId != null && playerGuildId.equals(cuboidGuildId)) {
-            return data.getRank() == GuildRank.LEADER ? AccessLevel.LEADER : AccessLevel.MEMBER;
-        }
-
-        if (playerGuildId != null) {
-            RelationType relation = context.relationManager.getRelationType(playerGuildId, cuboidGuildId);
-            if (relation == RelationType.ALLY) {
-                return AccessLevel.ALLY;
-            }
         }
 
         return AccessLevel.OUTSIDER;
@@ -410,32 +382,50 @@ public class CuboidManager {
     }
 
     public boolean sendCuboidFlagList(Player player) {
+        CuboidFlagListResult result = fetchCuboidFlagList(player);
+        renderCuboidFlagList(player, result);
+        return result.success();
+    }
+
+    public CuboidFlagListResult fetchCuboidFlagList(Player player) {
         try {
             PlayerData data = context.getOrCreatePlayerData(player);
             if (data.getGuildId() == null) {
-                context.send(player, "guild.no_guild", MessageType.ERROR, PlaceholderContext.of(player));
-                return false;
+                return CuboidFlagListResult.error("guild.no_guild", PlaceholderContext.of(player));
             }
-            Optional<CuboidData> cuboidOpt = findCuboidByGuild(data.getGuildId());
-            if (cuboidOpt.isEmpty()) {
-                context.send(player, "guild.cuboid.flag.error_no_cuboid", MessageType.ERROR, PlaceholderContext.of(player));
-                return false;
+            if (findCuboidByGuild(data.getGuildId()).isEmpty()) {
+                return CuboidFlagListResult.error("guild.cuboid.flag.error_no_cuboid", PlaceholderContext.of(player));
             }
-
-            player.sendMessage(net.kyori.adventure.text.Component.text("=== Flagi cuboidu ===")
-                    .color(net.kyori.adventure.text.format.NamedTextColor.GOLD));
-            Map<CuboidFlagType, CuboidFlagValue> flagMap = getFlags(data.getGuildId());
-            for (Map.Entry<CuboidFlagType, CuboidFlagValue> entry : flagMap.entrySet()) {
-                player.sendMessage(net.kyori.adventure.text.Component.text(entry.getKey().name() + ": ")
-                        .color(net.kyori.adventure.text.format.NamedTextColor.GRAY)
-                        .append(net.kyori.adventure.text.Component.text(entry.getValue().name())
-                                .color(net.kyori.adventure.text.format.NamedTextColor.AQUA)));
-            }
-            return true;
+            return new CuboidFlagListResult(true, getFlags(data.getGuildId()), null, PlaceholderContext.empty());
         } catch (SQLException e) {
             context.plugin.getLogger().severe("Failed to list cuboid flags: " + e.getMessage());
-            context.send(player, "guild.cuboid.flag.error_generic", MessageType.ERROR, PlaceholderContext.of(player));
-            return false;
+            return CuboidFlagListResult.error("guild.cuboid.flag.error_generic", PlaceholderContext.of(player));
+        }
+    }
+
+    public java.util.concurrent.CompletableFuture<CuboidFlagListResult> sendCuboidFlagListAsync(Player player) {
+        return context.databaseExecutor.supplyAsync(() -> fetchCuboidFlagList(player));
+    }
+
+    public void renderCuboidFlagList(Player player, CuboidFlagListResult result) {
+        if (!result.success()) {
+            context.send(player, result.errorKey(), MessageType.ERROR, result.errorContext());
+            return;
+        }
+        player.sendMessage(net.kyori.adventure.text.Component.text("=== Flagi cuboidu ===")
+                .color(net.kyori.adventure.text.format.NamedTextColor.GOLD));
+        for (Map.Entry<CuboidFlagType, CuboidFlagValue> entry : result.flags().entrySet()) {
+            player.sendMessage(net.kyori.adventure.text.Component.text(entry.getKey().name() + ": ")
+                    .color(net.kyori.adventure.text.format.NamedTextColor.GRAY)
+                    .append(net.kyori.adventure.text.Component.text(entry.getValue().name())
+                            .color(net.kyori.adventure.text.format.NamedTextColor.AQUA)));
+        }
+    }
+
+    public record CuboidFlagListResult(boolean success, Map<CuboidFlagType, CuboidFlagValue> flags,
+                                       String errorKey, PlaceholderContext errorContext) {
+        public static CuboidFlagListResult error(String key, PlaceholderContext context) {
+            return new CuboidFlagListResult(false, Map.of(), key, context);
         }
     }
 
@@ -444,18 +434,7 @@ public class CuboidManager {
     }
 
     public Optional<UUID> getPlayerGuildId(Player player) {
-        Optional<PlayerGuildCache.Entry> cached = context.getPlayerGuildCache().get(player.getUniqueId());
-        if (cached.isPresent()) {
-            return Optional.of(cached.get().guildId());
-        }
-
-        try {
-            Optional<PlayerData> data = context.playerDao.findByUuid(player.getUniqueId());
-            data.ifPresent(playerData -> context.getPlayerGuildCache().refresh(player.getUniqueId(), playerData));
-            return data.map(PlayerData::getGuildId);
-        } catch (SQLException e) {
-            context.plugin.getLogger().warning("Failed to resolve player guild: " + e.getMessage());
-            return Optional.empty();
-        }
+        return context.getPlayerGuildCache().get(player.getUniqueId())
+                .map(PlayerGuildCache.Entry::guildId);
     }
 }

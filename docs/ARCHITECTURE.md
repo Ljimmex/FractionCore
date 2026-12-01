@@ -73,6 +73,12 @@ SQLite / MySQL / PostgreSQL
 
 Messages to players go through `LangManager`, which resolves keys, applies placeholders, and parses MiniMessage/legacy formatting.
 
+### Threading and caches
+
+Blocking DAO operations run through `DatabaseExecutor`. Commands and services prepare immutable result data asynchronously, then return to the main server thread for player messages, inventories, teleportation, world changes, and scoreboards. List data is fully resolved during the asynchronous fetch stage rather than queried again by render methods.
+
+Player guild membership and relation data are cached before login and on guild changes. Cuboid protection and per-viewer chat formatting use these caches instead of performing JDBC queries in event hot paths. Guild nameplate updates load their data asynchronously and apply Bukkit scoreboard changes on the main thread. Module listeners are registered only while their module is running and are removed on disable/reload.
+
 ## Configuration Layers
 
 1. **`config.yml`** — global settings: language, database, module enablement.
@@ -93,7 +99,6 @@ All layers support hot-reload via administrative commands.
 
 ## Future Additions
 
-- Brigadier-based command system.
 - Event bus for cross-module communication.
 - Public FGCAPI for external plugin integrations.
 - PlaceholderAPI expansion.

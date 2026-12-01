@@ -126,4 +126,7 @@ permissions:
   fractioncore.admin.debug:
     description: Allows toggling debug mode
     default: op
+  fractioncore.admin.plugin.reload:
+    description: Allows reloading the plugin through PlugMan
+    default: op
 

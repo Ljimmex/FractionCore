@@ -55,7 +55,7 @@ public class RequestsSubcommand implements GuildSubcommand {
         if (player == null) {
             return 0;
         }
-        helper.guildService().acceptJoinRequest(player, StringArgumentType.getString(ctx, "nick"));
+        helper.guildService().acceptJoinRequestAsync(player, StringArgumentType.getString(ctx, "nick"));
         return Command.SINGLE_SUCCESS;
     }
 
@@ -64,7 +64,7 @@ public class RequestsSubcommand implements GuildSubcommand {
         if (player == null) {
             return 0;
         }
-        helper.guildService().declineJoinRequest(player, StringArgumentType.getString(ctx, "nick"));
+        helper.guildService().declineJoinRequestAsync(player, StringArgumentType.getString(ctx, "nick"));
         return Command.SINGLE_SUCCESS;
     }
 }

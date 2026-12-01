@@ -2,13 +2,15 @@ package pl.Ljimmex.fractionCore.module.modules;
 
 import org.bukkit.plugin.java.JavaPlugin;
 import pl.Ljimmex.fractionCore.module.BaseModule;
+import pl.Ljimmex.fractionCore.module.ModuleState;
 import pl.Ljimmex.fractionCore.module.modules.guild.listener.CuboidProtectionListener;
 import pl.Ljimmex.fractionCore.module.modules.guild.service.GuildService;
 
-import java.util.Arrays;
 import java.util.List;
 
 public class CuboidModule extends BaseModule {
+
+    private GuildService guildService;
 
     public CuboidModule(JavaPlugin plugin) {
         super(plugin);
@@ -21,21 +23,27 @@ public class CuboidModule extends BaseModule {
 
     @Override
     public List<String> getDependencies() {
-        return Arrays.asList("guild");
+        return List.of("guild");
     }
 
     @Override
     public void onEnable() {
-        // Listener is registered after GuildService is created in FractionCore.
+        registerProtectionListener();
     }
 
     public void registerProtectionListener(GuildService guildService) {
+        this.guildService = guildService;
+        if (getState() == ModuleState.RUNNING) {
+            unregisterAll();
+            registerProtectionListener();
+        }
+    }
+
+    private void registerProtectionListener() {
         if (guildService == null || guildService.getCuboidManager() == null) {
-            getPlugin().getLogger().warning("[CuboidModule] Guild service is not available, cuboid protection will not be active.");
             return;
         }
         registerListener(new CuboidProtectionListener(guildService.getCuboidManager(), guildService.getLangManager()));
-        getPlugin().getLogger().info("[CuboidModule] Cuboid protection listener registered.");
     }
 
     @Override

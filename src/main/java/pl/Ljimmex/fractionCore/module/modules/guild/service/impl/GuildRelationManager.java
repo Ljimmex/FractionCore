@@ -63,6 +63,29 @@ public class GuildRelationManager {
         }
     }
 
+    public RelationType getCachedRelationType(UUID viewerGuildId, UUID targetGuildId) {
+        if (viewerGuildId == null || targetGuildId == null || viewerGuildId.equals(targetGuildId)) {
+            return RelationType.NEUTRAL;
+        }
+        CachedRelation cached = relationCache.get(new RelationKey(viewerGuildId, targetGuildId));
+        return cached != null ? cached.type : RelationType.NEUTRAL;
+    }
+
+    public void refreshRelationsForGuild(UUID guildId) {
+        if (guildId == null) {
+            return;
+        }
+        try {
+            long now = System.currentTimeMillis();
+            for (GuildRelation relation : context.guildRelationDao.findByGuild(guildId)) {
+                RelationKey key = new RelationKey(relation.getGuild1Id(), relation.getGuild2Id());
+                relationCache.put(key, new CachedRelation(relation.getType(), now));
+            }
+        } catch (SQLException e) {
+            context.plugin.getLogger().warning("Failed to refresh relations for guild " + guildId + ": " + e.getMessage());
+        }
+    }
+
     public void clearCache() {
         relationCache.clear();
     }
@@ -94,13 +117,20 @@ public class GuildRelationManager {
     }
 
     public String getColor(UUID viewerGuildId, UUID targetGuildId) {
+        return colorFor(getRelationType(viewerGuildId, targetGuildId), viewerGuildId, targetGuildId);
+    }
+
+    public String getCachedColor(UUID viewerGuildId, UUID targetGuildId) {
+        return colorFor(getCachedRelationType(viewerGuildId, targetGuildId), viewerGuildId, targetGuildId);
+    }
+
+    private String colorFor(RelationType type, UUID viewerGuildId, UUID targetGuildId) {
         String key;
         if (viewerGuildId == null) {
             key = "guildless";
         } else if (targetGuildId != null && viewerGuildId.equals(targetGuildId)) {
             key = "member";
         } else {
-            RelationType type = getRelationType(viewerGuildId, targetGuildId);
             key = switch (type) {
                 case ALLY -> "ally";
                 case ENEMY -> "enemy";
@@ -486,9 +516,17 @@ public class GuildRelationManager {
                 return RelationsListResult.error("guild.not_found", PlaceholderContext.of(player));
             }
             Guild guild = guildOpt.get();
-            List<GuildRelation> relations = context.guildRelationDao.findByGuild(guild.getId());
-            List<GuildAllyRequest> incoming = context.guildAllyRequestDao.findByTargetGuild(guild.getId());
-            return new RelationsListResult(true, guild, relations, incoming, null, PlaceholderContext.empty());
+            List<RelationListEntry> relations = new java.util.ArrayList<>();
+            for (GuildRelation relation : context.guildRelationDao.findByGuild(guild.getId())) {
+                UUID otherId = relation.getGuild1Id().equals(guild.getId()) ? relation.getGuild2Id() : relation.getGuild1Id();
+                context.guildDao.findById(otherId)
+                        .ifPresent(other -> relations.add(new RelationListEntry(other, relation.getType())));
+            }
+            List<Guild> incoming = new java.util.ArrayList<>();
+            for (GuildAllyRequest request : context.guildAllyRequestDao.findByTargetGuild(guild.getId())) {
+                context.guildDao.findById(request.getGuildId()).ifPresent(incoming::add);
+            }
+            return new RelationsListResult(true, guild, List.copyOf(relations), List.copyOf(incoming), null, PlaceholderContext.empty());
         } catch (SQLException e) {
             context.plugin.getLogger().severe("Failed to list relations: " + e.getMessage());
             return RelationsListResult.error("guild.relations.error_generic", PlaceholderContext.of(player));
@@ -500,55 +538,37 @@ public class GuildRelationManager {
             context.send(player, result.errorKey(), MessageType.ERROR, result.errorContext());
             return;
         }
-        try {
-            Guild guild = result.guild();
-            List<GuildRelation> relations = result.relations();
-            List<GuildAllyRequest> incoming = result.incomingRequests();
+        Guild guild = result.guild();
+        PlaceholderContext ctx = PlaceholderContext.of(player, guild).with("guild", guild.getName()).with("tag", guild.getTag());
+        player.sendMessage(context.langManager.getMessage("guild.relations.list_header", MessageType.INFO, ctx));
 
-            PlaceholderContext ctx = PlaceholderContext.of(player, guild).with("guild", guild.getName()).with("tag", guild.getTag());
-            player.sendMessage(context.langManager.getMessage("guild.relations.list_header", MessageType.INFO, ctx));
+        boolean hasAllies = false;
+        boolean hasEnemies = false;
+        for (RelationListEntry relation : result.relations()) {
+            Guild other = relation.guild();
+            if (relation.type() == RelationType.ALLY) {
+                hasAllies = true;
+                player.sendMessage(context.langManager.getMessage("guild.relations.ally_entry", MessageType.INFO,
+                        ctx.with("target", other.getName()).with("target_tag", other.getTag())));
+            } else if (relation.type() == RelationType.ENEMY) {
+                hasEnemies = true;
+                player.sendMessage(context.langManager.getMessage("guild.relations.enemy_entry", MessageType.INFO,
+                        ctx.with("target", other.getName()).with("target_tag", other.getTag())));
+            }
+        }
+        if (!hasAllies) {
+            player.sendMessage(context.langManager.getMessage("guild.relations.no_allies", MessageType.INFO, ctx));
+        }
+        if (!hasEnemies) {
+            player.sendMessage(context.langManager.getMessage("guild.relations.no_enemies", MessageType.INFO, ctx));
+        }
 
-            boolean hasAllies = false;
-            boolean hasEnemies = false;
-            for (GuildRelation relation : relations) {
-                UUID otherId = relation.getGuild1Id().equals(guild.getId()) ? relation.getGuild2Id() : relation.getGuild1Id();
-                Optional<Guild> otherOpt = context.guildDao.findById(otherId);
-                if (otherOpt.isEmpty()) {
-                    continue;
-                }
-                Guild other = otherOpt.get();
-                if (relation.getType() == RelationType.ALLY) {
-                    hasAllies = true;
-                    player.sendMessage(context.langManager.getMessage("guild.relations.ally_entry", MessageType.INFO,
-                            ctx.with("target", other.getName()).with("target_tag", other.getTag())));
-                } else if (relation.getType() == RelationType.ENEMY) {
-                    hasEnemies = true;
-                    player.sendMessage(context.langManager.getMessage("guild.relations.enemy_entry", MessageType.INFO,
-                            ctx.with("target", other.getName()).with("target_tag", other.getTag())));
-                }
+        if (!result.incomingRequests().isEmpty()) {
+            player.sendMessage(context.langManager.getMessage("guild.relations.incoming_requests_header", MessageType.INFO, ctx));
+            for (Guild sender : result.incomingRequests()) {
+                player.sendMessage(context.langManager.getMessage("guild.relations.request_entry", MessageType.INFO,
+                        ctx.with("target", sender.getName()).with("target_tag", sender.getTag())));
             }
-            if (!hasAllies) {
-                player.sendMessage(context.langManager.getMessage("guild.relations.no_allies", MessageType.INFO, ctx));
-            }
-            if (!hasEnemies) {
-                player.sendMessage(context.langManager.getMessage("guild.relations.no_enemies", MessageType.INFO, ctx));
-            }
-
-            if (!incoming.isEmpty()) {
-                player.sendMessage(context.langManager.getMessage("guild.relations.incoming_requests_header", MessageType.INFO, ctx));
-                for (GuildAllyRequest request : incoming) {
-                    Optional<Guild> senderOpt = context.guildDao.findById(request.getGuildId());
-                    if (senderOpt.isEmpty()) {
-                        continue;
-                    }
-                    Guild sender = senderOpt.get();
-                    player.sendMessage(context.langManager.getMessage("guild.relations.request_entry", MessageType.INFO,
-                            ctx.with("target", sender.getName()).with("target_tag", sender.getTag())));
-                }
-            }
-        } catch (SQLException e) {
-            context.plugin.getLogger().severe("Failed to render relations list: " + e.getMessage());
-            context.send(player, "guild.relations.error_generic", MessageType.ERROR, PlaceholderContext.of(player));
         }
     }
 
@@ -556,9 +576,12 @@ public class GuildRelationManager {
         return context.databaseExecutor.supplyAsync(() -> fetchRelationsList(player));
     }
 
-    public record RelationsListResult(boolean success, Guild guild, List<GuildRelation> relations,
-                                       List<GuildAllyRequest> incomingRequests,
-                                       String errorKey, PlaceholderContext errorContext) {
+    public record RelationListEntry(Guild guild, RelationType type) {
+    }
+
+    public record RelationsListResult(boolean success, Guild guild, List<RelationListEntry> relations,
+                                      List<Guild> incomingRequests,
+                                      String errorKey, PlaceholderContext errorContext) {
         public static RelationsListResult error(String key, PlaceholderContext context) {
             return new RelationsListResult(false, null, List.of(), List.of(), key, context);
         }

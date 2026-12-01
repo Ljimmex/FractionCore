@@ -19,6 +19,7 @@ import pl.Ljimmex.fractionCore.database.dao.GuildRelationDao;
 import pl.Ljimmex.fractionCore.database.dao.PlayerDao;
 import pl.Ljimmex.fractionCore.lang.LangManager;
 import pl.Ljimmex.fractionCore.lang.MessageType;
+import pl.Ljimmex.fractionCore.lang.PlaceholderContext;
 import pl.Ljimmex.fractionCore.module.modules.guild.service.impl.CuboidManager;
 import pl.Ljimmex.fractionCore.module.modules.guild.service.impl.GuildContext;
 import pl.Ljimmex.fractionCore.module.modules.guild.service.impl.GuildCreationManager;
@@ -86,11 +87,21 @@ public class GuildService {
 
     public void refreshPlayerCache(java.util.UUID playerUuid) {
         try {
-            context.getPlayerDao().findByUuid(playerUuid)
-                    .ifPresent(data -> context.getPlayerGuildCache().refresh(playerUuid, data));
+            var data = context.getPlayerDao().findByUuid(playerUuid).orElse(null);
+            context.getPlayerGuildCache().refresh(playerUuid, data);
+            if (data != null) {
+                context.getRelationManager().refreshRelationsForGuild(data.getGuildId());
+            }
         } catch (java.sql.SQLException e) {
             context.getPlugin().getLogger().log(java.util.logging.Level.SEVERE,
                     "Failed to refresh player cache for " + playerUuid, e);
+        }
+    }
+
+    public void initializeOnlinePlayerCache() {
+        var playerIds = Bukkit.getOnlinePlayers().stream().map(Player::getUniqueId).toList();
+        for (var playerId : playerIds) {
+            context.getDatabaseExecutor().runAsync(() -> refreshPlayerCache(playerId));
         }
     }
 
@@ -199,20 +210,80 @@ public class GuildService {
                 }));
     }
 
-    public boolean acceptJoinRequest(Player player, String targetName) {
-        return memberManager.acceptJoinRequest(player, targetName);
+    public void acceptJoinRequestAsync(Player player, String targetName) {
+        memberManager.acceptJoinRequestAsync(player, targetName)
+                .thenAccept(result -> runSync(() -> {
+                    if (!isOnline(player)) {
+                        return;
+                    }
+                    if (!result.success()) {
+                        context.send(player, result.errorKey(), MessageType.ERROR, result.errorContext());
+                        return;
+                    }
+                    Player target = Bukkit.getPlayer(result.targetUuid());
+                    if (target == null || !target.isOnline()) {
+                        context.send(player, "guild.joinaccept.error_offline", MessageType.ERROR,
+                                PlaceholderContext.of(player).with("player", result.targetName()));
+                        return;
+                    }
+                    String tag = result.guild().getTag();
+                    if (!memberManager.checkAndDeductJoinCost(target, tag)) {
+                        context.send(target, "guild.join.error_insufficient_items", MessageType.ERROR,
+                                memberManager.joinCostErrorContext(target, tag));
+                        return;
+                    }
+                    memberManager.executeJoinAsync(target, result.guild(), tag)
+                            .thenAccept(joinResult -> runSync(() -> {
+                                if (target.isOnline()) {
+                                    memberManager.applyJoinEffects(target, joinResult);
+                                }
+                                if (joinResult.success() && player.isOnline()) {
+                                    context.send(player, "guild.joinaccept.success", MessageType.SUCCESS,
+                                            PlaceholderContext.of(player).with("player", result.targetName()));
+                                }
+                            }));
+                }));
     }
 
-    public boolean declineJoinRequest(Player player, String targetName) {
-        return memberManager.declineJoinRequest(player, targetName);
+    public void declineJoinRequestAsync(Player player, String targetName) {
+        memberManager.declineJoinRequestAsync(player, targetName)
+                .thenAccept(result -> runSync(() -> {
+                    if (!isOnline(player)) {
+                        return;
+                    }
+                    if (!result.success()) {
+                        context.send(player, result.errorKey(), MessageType.ERROR, result.errorContext());
+                        return;
+                    }
+                    context.send(player, "guild.joindecline.success", MessageType.INFO,
+                            PlaceholderContext.of(player).with("player", result.targetName()));
+                }));
     }
 
     public boolean declineInvite(Player player, String tag) {
         return memberManager.declineInvite(player, tag);
     }
 
+    public void declineInviteAsync(Player player, String tag) {
+        memberManager.declineInviteAsync(player, tag)
+                .thenAccept(result -> runSync(() -> {
+                    if (isOnline(player)) {
+                        memberManager.applyDeclineInviteEffects(player, result);
+                    }
+                }));
+    }
+
     public boolean cancelInvites(Player player) {
         return memberManager.cancelInvites(player);
+    }
+
+    public void cancelInvitesAsync(Player player) {
+        memberManager.cancelInvitesAsync(player)
+                .thenAccept(result -> runSync(() -> {
+                    if (isOnline(player)) {
+                        memberManager.applyCancelInvitesEffects(player, result);
+                    }
+                }));
     }
 
     public boolean kickPlayer(Player kicker, String targetName) {
@@ -555,6 +626,15 @@ public class GuildService {
 
     public boolean sendCuboidFlagList(Player player) {
         return context.getCuboidManager().sendCuboidFlagList(player);
+    }
+
+    public void sendCuboidFlagListAsync(Player player) {
+        context.getCuboidManager().sendCuboidFlagListAsync(player)
+                .thenAccept(result -> runSync(() -> {
+                    if (isOnline(player)) {
+                        context.getCuboidManager().renderCuboidFlagList(player, result);
+                    }
+                }));
     }
 
 }

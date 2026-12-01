@@ -111,50 +111,84 @@ public class GuildInviteManager {
     }
 
     public boolean declineInvite(Player player, String tag) {
+        InviteActionResult result = prepareDeclineInvite(player, tag);
+        applyDeclineInviteEffects(player, result);
+        return result.success();
+    }
+
+    public CompletableFuture<InviteActionResult> declineInviteAsync(Player player, String tag) {
+        return context.databaseExecutor.supplyAsync(() -> prepareDeclineInvite(player, tag));
+    }
+
+    private InviteActionResult prepareDeclineInvite(Player player, String tag) {
         try {
             String tagUpper = tag.trim().toUpperCase();
             Optional<Guild> guildOpt = context.guildDao.findByTag(tagUpper);
             if (guildOpt.isEmpty()) {
-                context.send(player, "guild.not_found", MessageType.ERROR, PlaceholderContext.of(player));
-                return false;
+                return InviteActionResult.error("guild.not_found", PlaceholderContext.of(player));
             }
             Guild guild = guildOpt.get();
             Optional<GuildInvite> inviteOpt = context.guildInviteDao.find(guild.getId(), player.getUniqueId());
             if (inviteOpt.isEmpty()) {
-                context.send(player, "guild.invite.error_no_invite", MessageType.ERROR,
+                return InviteActionResult.error("guild.invite.error_no_invite",
                         PlaceholderContext.of(player).with("tag", tagUpper));
-                return false;
             }
             context.guildInviteDao.delete(guild.getId(), player.getUniqueId());
-            context.send(player, "guild.invite.declined", MessageType.INFO,
-                    PlaceholderContext.of(player).with("guild", guild.getName()).with("tag", tagUpper));
-            return true;
+            return new InviteActionResult(true, guild.getName(), tagUpper, null, PlaceholderContext.empty());
         } catch (SQLException e) {
             context.plugin.getLogger().severe("Failed to decline invite: " + e.getMessage());
-            context.send(player, "guild.create.error_generic", MessageType.ERROR, PlaceholderContext.of(player));
-            return false;
+            return InviteActionResult.error("guild.create.error_generic", PlaceholderContext.of(player));
         }
     }
 
+    public void applyDeclineInviteEffects(Player player, InviteActionResult result) {
+        if (!result.success()) {
+            context.send(player, result.errorKey(), MessageType.ERROR, result.errorContext());
+            return;
+        }
+        context.send(player, "guild.invite.declined", MessageType.INFO,
+                PlaceholderContext.of(player).with("guild", result.guildName()).with("tag", result.tag()));
+    }
+
     public boolean cancelInvites(Player player) {
+        InviteActionResult result = prepareCancelInvites(player);
+        applyCancelInvitesEffects(player, result);
+        return result.success();
+    }
+
+    public CompletableFuture<InviteActionResult> cancelInvitesAsync(Player player) {
+        return context.databaseExecutor.supplyAsync(() -> prepareCancelInvites(player));
+    }
+
+    private InviteActionResult prepareCancelInvites(Player player) {
         try {
             PlayerData data = context.getOrCreatePlayerData(player);
             if (data.getGuildId() == null) {
-                context.send(player, "guild.no_guild", MessageType.ERROR, PlaceholderContext.of(player));
-                return false;
+                return InviteActionResult.error("guild.no_guild", PlaceholderContext.of(player));
             }
-            GuildRank rank = data.getRank();
-            if (!context.isModeratorOrHigher(rank)) {
-                context.send(player, "guild.invite.error_no_permission", MessageType.ERROR, PlaceholderContext.of(player));
-                return false;
+            if (!context.isModeratorOrHigher(data.getRank())) {
+                return InviteActionResult.error("guild.invite.error_no_permission", PlaceholderContext.of(player));
             }
             context.guildInviteDao.deleteByGuild(data.getGuildId());
-            context.send(player, "guild.invite.cancel", MessageType.SUCCESS, PlaceholderContext.of(player));
-            return true;
+            return new InviteActionResult(true, null, null, null, PlaceholderContext.empty());
         } catch (SQLException e) {
             context.plugin.getLogger().severe("Failed to cancel invites: " + e.getMessage());
-            context.send(player, "guild.create.error_generic", MessageType.ERROR, PlaceholderContext.of(player));
-            return false;
+            return InviteActionResult.error("guild.create.error_generic", PlaceholderContext.of(player));
+        }
+    }
+
+    public void applyCancelInvitesEffects(Player player, InviteActionResult result) {
+        if (!result.success()) {
+            context.send(player, result.errorKey(), MessageType.ERROR, result.errorContext());
+            return;
+        }
+        context.send(player, "guild.invite.cancel", MessageType.SUCCESS, PlaceholderContext.of(player));
+    }
+
+    public record InviteActionResult(boolean success, String guildName, String tag,
+                                     String errorKey, PlaceholderContext errorContext) {
+        public static InviteActionResult error(String key, PlaceholderContext context) {
+            return new InviteActionResult(false, null, null, key, context);
         }
     }
 

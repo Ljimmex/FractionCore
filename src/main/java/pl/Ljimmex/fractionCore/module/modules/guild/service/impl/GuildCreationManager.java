@@ -4,6 +4,7 @@ import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
 import net.kyori.adventure.text.minimessage.MiniMessage;
 import net.kyori.adventure.text.serializer.legacy.LegacyComponentSerializer;
+import org.bukkit.Bukkit;
 import org.bukkit.entity.Player;
 import org.bukkit.inventory.ItemStack;
 import pl.Ljimmex.fractionCore.database.entity.CuboidData;
@@ -12,7 +13,6 @@ import pl.Ljimmex.fractionCore.lang.PlaceholderContext;
 import pl.Ljimmex.fractionCore.lang.PlaceholderResolver;
 import pl.Ljimmex.fractionCore.module.modules.guild.service.GuildCreateResult;
 
-import java.sql.SQLException;
 import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
@@ -89,13 +89,31 @@ public class GuildCreationManager {
                     if (validation.result() != GuildCreateResult.SUCCESS) {
                         return CompletableFuture.completedFuture(validation.result());
                     }
-
-                    return executor.executeCreationAsync(founder, validation.name(), validation.tag());
+                    return executeCreationOnMain(founder, validation);
                 });
     }
 
+    private CompletableFuture<GuildCreateResult> executeCreationOnMain(Player founder, GuildCreationValidator.ValidationResult validation) {
+        CompletableFuture<GuildCreateResult> result = new CompletableFuture<>();
+        Bukkit.getScheduler().runTask(context.plugin, () -> {
+            try {
+                executor.executeCreationAsync(founder, validation.name(), validation.tag())
+                        .whenComplete((creationResult, throwable) -> {
+                            if (throwable != null) {
+                                result.completeExceptionally(throwable);
+                            } else {
+                                result.complete(creationResult);
+                            }
+                        });
+            } catch (Throwable throwable) {
+                result.completeExceptionally(throwable);
+            }
+        });
+        return result;
+    }
+
     public Component buildPreview(Player founder, String rawName, String rawTag) {
-        GuildCreationValidator.ValidationResult validation = validator.validateAll(founder, rawName, rawTag);
+        GuildCreationValidator.ValidationResult validation = validator.validateSync(founder, rawName, rawTag);
         String name = validation.name();
         String tag = validation.tag();
         PlaceholderContext ctx = PlaceholderContext.of(founder).with("name", name).with("tag", tag);
@@ -222,22 +240,18 @@ public class GuildCreationManager {
                 int buffer = context.guildConfig.getInt("foundation.min-distance-between-guilds", 5);
                 double current = Double.MAX_VALUE;
                 int required = 0;
-                try {
-                    for (CuboidData other : context.cuboidDao.findAll()) {
-                        if (!other.getWorld().equalsIgnoreCase(player.getWorld().getName())) {
-                            continue;
-                        }
-                        double dx = player.getLocation().getBlockX() - other.getCenterX();
-                        double dz = player.getLocation().getBlockZ() - other.getCenterZ();
-                        double distance = Math.sqrt(dx * dx + dz * dz);
-                        double needed = startingRadius + other.getRadius() + buffer;
-                        if (distance < current) {
-                            current = distance;
-                            required = (int) needed;
-                        }
+                for (CuboidData other : context.cuboidManager.getCuboids()) {
+                    if (!other.getWorld().equalsIgnoreCase(player.getWorld().getName())) {
+                        continue;
                     }
-                } catch (SQLException e) {
-                    context.plugin.getLogger().severe("Failed to compute distance to nearest guild: " + e.getMessage());
+                    double dx = player.getLocation().getBlockX() - other.getCenterX();
+                    double dz = player.getLocation().getBlockZ() - other.getCenterZ();
+                    double distance = Math.sqrt(dx * dx + dz * dz);
+                    double needed = startingRadius + other.getRadius() + buffer;
+                    if (distance < current) {
+                        current = distance;
+                        required = (int) needed;
+                    }
                 }
                 if (current == Double.MAX_VALUE) {
                     current = 0;

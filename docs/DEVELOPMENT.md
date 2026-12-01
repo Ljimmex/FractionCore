@@ -11,7 +11,7 @@ This document explains how to set up the development environment, build the proj
 ## Clone and Build
 
 ```bash
-git clone https://github.com/Ljinmex/FractionCore.git
+git clone https://github.com/Ljimmex/FractionCore.git
 cd FractionCore
 ./gradlew build
 ```
@@ -19,7 +19,7 @@ cd FractionCore
 The compiled JAR is placed at:
 
 ```
-build/libs/FractionCore-0.0.2.jar
+build/libs/FractionCore-0.0.3.jar
 ```
 
 ## Run a Local Test Server
@@ -51,7 +51,8 @@ op YourNickname
 
 | Task | Description |
 |------|-------------|
-| `./gradlew build` | Compile and package the plugin |
+| `./gradlew build` | Compile, test, and package the plugin |
+| `./gradlew test` | Run the JUnit suite without starting a server |
 | `./gradlew runServer` | Start a local Paper server |
 | `./gradlew clean` | Remove build artifacts |
 | `./gradlew clean build` | Full clean rebuild |
@@ -80,10 +81,10 @@ This logs detailed operations to the server console. Disable with:
 
 ## Testing Changes
 
-1. Build the plugin.
-2. Copy `build/libs/FractionCore-0.0.2.jar` to a test server's `plugins/` directory.
+1. Run `./gradlew clean build` and verify the JUnit results.
+2. Copy `build/libs/FractionCore-0.0.3.jar` to a test server's `plugins/` directory.
 3. Start the server and verify logs.
-4. Test affected commands and modules.
+4. Follow [docs/TESTING.md](TESTING.md) for complete manual verification of commands, gameplay, persistence, and module lifecycle.
 
 ## Adding a New Module
 

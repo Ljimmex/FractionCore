@@ -10,6 +10,7 @@ import pl.Ljimmex.fractionCore.module.modules.guild.service.GuildCreateResult;
 import java.sql.SQLException;
 import java.util.List;
 import java.util.Optional;
+import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.regex.Pattern;
 
@@ -28,20 +29,7 @@ public class GuildCreationValidator {
         if (syncValidation.result() != GuildCreateResult.SUCCESS) {
             return syncValidation;
         }
-
-        try {
-            if (context.guildDao.existsByName(syncValidation.name())) {
-                return new ValidationResult(GuildCreateResult.NAME_TAKEN, syncValidation.name(), syncValidation.tag());
-            }
-            if (context.guildDao.existsByTag(syncValidation.tag())) {
-                return new ValidationResult(GuildCreateResult.TAG_TAKEN, syncValidation.name(), syncValidation.tag());
-            }
-        } catch (SQLException e) {
-            context.plugin.getLogger().severe("Failed to check guild uniqueness: " + e.getMessage());
-            return new ValidationResult(GuildCreateResult.ERROR, syncValidation.name(), syncValidation.tag());
-        }
-
-        return syncValidation;
+        return validateDatabase(founder.getUniqueId(), syncValidation);
     }
 
     public ValidationResult validateSync(Player founder, String rawName, String rawTag) {
@@ -79,11 +67,6 @@ public class GuildCreationValidator {
             return new ValidationResult(locationResult, name, tag);
         }
 
-        GuildCreateResult requirementsResult = validateRequirements(founder);
-        if (requirementsResult != GuildCreateResult.SUCCESS) {
-            return new ValidationResult(requirementsResult, name, tag);
-        }
-
         List<CostItem> costItems = helper.loadCostItems();
         if (!context.hasItems(founder, costItems)) {
             return new ValidationResult(GuildCreateResult.INSUFFICIENT_ITEMS, name, tag);
@@ -96,21 +79,27 @@ public class GuildCreationValidator {
         if (syncResult.result() != GuildCreateResult.SUCCESS) {
             return CompletableFuture.completedFuture(syncResult);
         }
+        UUID founderId = founder.getUniqueId();
+        return context.databaseExecutor.supplyAsync(() -> validateDatabase(founderId, syncResult));
+    }
 
-        return context.databaseExecutor.supplyAsync(() -> {
-            try {
-                if (context.guildDao.existsByName(syncResult.name())) {
-                    return new ValidationResult(GuildCreateResult.NAME_TAKEN, syncResult.name(), syncResult.tag());
-                }
-                if (context.guildDao.existsByTag(syncResult.tag())) {
-                    return new ValidationResult(GuildCreateResult.TAG_TAKEN, syncResult.name(), syncResult.tag());
-                }
-                return syncResult;
-            } catch (SQLException e) {
-                context.plugin.getLogger().severe("Failed to check guild uniqueness: " + e.getMessage());
-                return new ValidationResult(GuildCreateResult.ERROR, syncResult.name(), syncResult.tag());
+    private ValidationResult validateDatabase(UUID founderId, ValidationResult syncResult) {
+        try {
+            GuildCreateResult requirementsResult = validateRequirements(founderId);
+            if (requirementsResult != GuildCreateResult.SUCCESS) {
+                return new ValidationResult(requirementsResult, syncResult.name(), syncResult.tag());
             }
-        });
+            if (context.guildDao.existsByName(syncResult.name())) {
+                return new ValidationResult(GuildCreateResult.NAME_TAKEN, syncResult.name(), syncResult.tag());
+            }
+            if (context.guildDao.existsByTag(syncResult.tag())) {
+                return new ValidationResult(GuildCreateResult.TAG_TAKEN, syncResult.name(), syncResult.tag());
+            }
+            return syncResult;
+        } catch (SQLException e) {
+            context.plugin.getLogger().severe("Failed to validate guild creation data: " + e.getMessage());
+            return new ValidationResult(GuildCreateResult.ERROR, syncResult.name(), syncResult.tag());
+        }
     }
 
     private GuildCreateResult validateLocation(Player player) {
@@ -131,53 +120,40 @@ public class GuildCreationValidator {
             return GuildCreateResult.TOO_CLOSE_TO_SPAWN;
         }
 
-        try {
-            int startingRadius = context.guildConfig.getInt("foundation.starting-radius", 16);
-            int buffer = context.guildConfig.getInt("foundation.min-distance-between-guilds", 5);
-            for (CuboidData other : context.cuboidDao.findAll()) {
-                if (!other.getWorld().equalsIgnoreCase(world.getName())) {
-                    continue;
-                }
-                double dx = location.getBlockX() - other.getCenterX();
-                double dz = location.getBlockZ() - other.getCenterZ();
-                double distance = Math.sqrt(dx * dx + dz * dz);
-                double required = startingRadius + other.getRadius() + buffer;
-                if (distance < required) {
-                    return GuildCreateResult.TOO_CLOSE_TO_OTHER_GUILD;
-                }
+        int startingRadius = context.guildConfig.getInt("foundation.starting-radius", 16);
+        int buffer = context.guildConfig.getInt("foundation.min-distance-between-guilds", 5);
+        for (CuboidData other : context.cuboidManager.getCuboids()) {
+            if (!other.getWorld().equalsIgnoreCase(world.getName())) {
+                continue;
             }
-        } catch (SQLException e) {
-            context.plugin.getLogger().severe("Failed to validate guild location: " + e.getMessage());
-            return GuildCreateResult.ERROR;
+            double dx = location.getBlockX() - other.getCenterX();
+            double dz = location.getBlockZ() - other.getCenterZ();
+            double distance = Math.sqrt(dx * dx + dz * dz);
+            double required = startingRadius + other.getRadius() + buffer;
+            if (distance < required) {
+                return GuildCreateResult.TOO_CLOSE_TO_OTHER_GUILD;
+            }
         }
-
         return GuildCreateResult.SUCCESS;
     }
 
-    private GuildCreateResult validateRequirements(Player player) {
-        try {
-            Optional<PlayerData> data = context.playerDao.findByUuid(player.getUniqueId());
+    private GuildCreateResult validateRequirements(UUID founderId) throws SQLException {
+        Optional<PlayerData> data = context.playerDao.findByUuid(founderId);
+        if (data.isPresent() && data.get().getGuildId() != null) {
+            return GuildCreateResult.ALREADY_IN_GUILD;
+        }
 
-            if (data.isPresent() && data.get().getGuildId() != null) {
-                return GuildCreateResult.ALREADY_IN_GUILD;
-            }
-
-            int cooldownMinutes = context.guildConfig.getInt("foundation-requirements.cooldown-minutes", 2880);
-            if (cooldownMinutes > 0 && data.isPresent()) {
-                long leftAt = data.get().getLeftGuildAt();
-                if (leftAt > 0) {
-                    long elapsedMinutes = (System.currentTimeMillis() / 1000 - leftAt) / 60;
-                    if (elapsedMinutes < cooldownMinutes) {
-                        return GuildCreateResult.COOLDOWN;
-                    }
+        int cooldownMinutes = context.guildConfig.getInt("foundation-requirements.cooldown-minutes", 2880);
+        if (cooldownMinutes > 0 && data.isPresent()) {
+            long leftAt = data.get().getLeftGuildAt();
+            if (leftAt > 0) {
+                long elapsedMinutes = (System.currentTimeMillis() / 1000 - leftAt) / 60;
+                if (elapsedMinutes < cooldownMinutes) {
+                    return GuildCreateResult.COOLDOWN;
                 }
             }
-
-            return GuildCreateResult.SUCCESS;
-        } catch (SQLException e) {
-            context.plugin.getLogger().severe("Failed to validate foundation requirements: " + e.getMessage());
-            return GuildCreateResult.ERROR;
         }
+        return GuildCreateResult.SUCCESS;
     }
 
     public record ValidationResult(GuildCreateResult result, String name, String tag) {

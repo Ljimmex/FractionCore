@@ -36,7 +36,8 @@ public class CuboidFlagSubcommand implements GuildSubcommand {
         if (player == null) {
             return 0;
         }
-        return helper.guildService().sendCuboidFlagList(player) ? Command.SINGLE_SUCCESS : 0;
+        helper.guildService().sendCuboidFlagListAsync(player);
+        return Command.SINGLE_SUCCESS;
     }
 
     private int handleCuboidFlag(CommandContext<CommandSourceStack> ctx) {

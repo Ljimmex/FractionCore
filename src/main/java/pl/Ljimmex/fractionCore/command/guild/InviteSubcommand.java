@@ -54,7 +54,7 @@ public class InviteSubcommand implements GuildSubcommand {
         if (player == null) {
             return 0;
         }
-        helper.guildService().cancelInvites(player);
+        helper.guildService().cancelInvitesAsync(player);
         return Command.SINGLE_SUCCESS;
     }
 
@@ -63,7 +63,7 @@ public class InviteSubcommand implements GuildSubcommand {
         if (player == null) {
             return 0;
         }
-        helper.guildService().declineInvite(player, StringArgumentType.getString(ctx, "tag"));
+        helper.guildService().declineInviteAsync(player, StringArgumentType.getString(ctx, "tag"));
         return Command.SINGLE_SUCCESS;
     }
 }

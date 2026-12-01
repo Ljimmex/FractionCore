@@ -1,6 +1,5 @@
 package pl.Ljimmex.fractionCore.module.modules.guild.service.impl;
 
-import org.bukkit.Bukkit;
 import org.bukkit.entity.Player;
 import pl.Ljimmex.fractionCore.database.entity.Guild;
 import pl.Ljimmex.fractionCore.database.entity.GuildJoinRequest;
@@ -44,8 +43,14 @@ public class GuildRequestManager {
             Optional<Guild> guildOpt = context.guildDao.findById(guildId);
             String guildName = guildOpt.map(Guild::getName).orElse("?");
             String tag = guildOpt.map(Guild::getTag).orElse("?");
-            List<GuildJoinRequest> requests = context.guildJoinRequestDao.findByGuild(guildId);
-            return new RequestListResult(true, guildName, tag, requests, null, PlaceholderContext.empty());
+            List<RequestListEntry> requests = new java.util.ArrayList<>();
+            for (GuildJoinRequest request : context.guildJoinRequestDao.findByGuild(guildId)) {
+                String requesterName = context.playerDao.findByUuid(request.getPlayerUuid())
+                        .map(PlayerData::getName)
+                        .orElse("?");
+                requests.add(new RequestListEntry(requesterName, request.getRequestedAt()));
+            }
+            return new RequestListResult(true, guildName, tag, List.copyOf(requests), null, PlaceholderContext.empty());
         } catch (SQLException e) {
             context.plugin.getLogger().severe("Failed to list join requests: " + e.getMessage());
             return RequestListResult.error("guild.create.error_generic", PlaceholderContext.of(player));
@@ -57,28 +62,21 @@ public class GuildRequestManager {
             context.send(player, result.errorKey(), MessageType.ERROR, result.errorContext());
             return;
         }
-        try {
-            String guildName = result.guildName();
-            String tag = result.tag();
-            List<GuildJoinRequest> requests = result.requests();
-            if (requests.isEmpty()) {
-                context.send(player, "guild.requests.empty", MessageType.INFO,
-                        PlaceholderContext.of(player).with("guild", guildName).with("tag", tag));
-                return;
-            }
-            context.send(player, "guild.requests.header", MessageType.INFO,
-                    PlaceholderContext.of(player).with("guild", guildName).with("tag", tag).with("count", requests.size()));
-            for (GuildJoinRequest request : requests) {
-                Optional<PlayerData> requesterOpt = context.playerDao.findByUuid(request.getPlayerUuid());
-                String requesterName = requesterOpt.map(PlayerData::getName).orElse("?");
-                context.send(player, "guild.requests.entry", MessageType.INFO,
-                        PlaceholderContext.of(player)
-                                .with("player", requesterName)
-                                .with("date", context.formatDate(request.getRequestedAt())));
-            }
-        } catch (SQLException e) {
-            context.plugin.getLogger().severe("Failed to render request list: " + e.getMessage());
-            context.send(player, "guild.create.error_generic", MessageType.ERROR, PlaceholderContext.of(player));
+        String guildName = result.guildName();
+        String tag = result.tag();
+        List<RequestListEntry> requests = result.requests();
+        if (requests.isEmpty()) {
+            context.send(player, "guild.requests.empty", MessageType.INFO,
+                    PlaceholderContext.of(player).with("guild", guildName).with("tag", tag));
+            return;
+        }
+        context.send(player, "guild.requests.header", MessageType.INFO,
+                PlaceholderContext.of(player).with("guild", guildName).with("tag", tag).with("count", requests.size()));
+        for (RequestListEntry request : requests) {
+            context.send(player, "guild.requests.entry", MessageType.INFO,
+                    PlaceholderContext.of(player)
+                            .with("player", request.playerName())
+                            .with("date", context.formatDate(request.requestedAt())));
         }
     }
 
@@ -86,43 +84,36 @@ public class GuildRequestManager {
         return context.databaseExecutor.supplyAsync(() -> fetchRequestList(player));
     }
 
-    public boolean acceptJoinRequest(Player player, String targetName) {
+    public CompletableFuture<AcceptRequestResult> acceptJoinRequestAsync(Player player, String targetName) {
+        return context.databaseExecutor.supplyAsync(() -> prepareAcceptJoinRequest(player, targetName));
+    }
+
+    private AcceptRequestResult prepareAcceptJoinRequest(Player player, String targetName) {
         try {
             PlayerData data = context.getOrCreatePlayerData(player);
             if (data.getGuildId() == null) {
-                context.send(player, "guild.no_guild", MessageType.ERROR, PlaceholderContext.of(player));
-                return false;
+                return AcceptRequestResult.error("guild.no_guild", PlaceholderContext.of(player));
             }
             if (!context.isLeaderOrCoLeader(data.getRank())) {
-                context.send(player, "guild.joinaccept.error_no_permission", MessageType.ERROR, PlaceholderContext.of(player));
-                return false;
+                return AcceptRequestResult.error("guild.joinaccept.error_no_permission", PlaceholderContext.of(player));
             }
             UUID guildId = data.getGuildId();
             Optional<Guild> guildOpt = context.guildDao.findById(guildId);
             if (guildOpt.isEmpty()) {
-                context.send(player, "guild.not_found", MessageType.ERROR, PlaceholderContext.of(player));
-                return false;
+                return AcceptRequestResult.error("guild.not_found", PlaceholderContext.of(player));
             }
             Guild guild = guildOpt.get();
             Optional<PlayerData> targetOpt = context.resolveTargetData(targetName);
             if (targetOpt.isEmpty()) {
-                context.send(player, "guild.not_member", MessageType.ERROR, PlaceholderContext.of(player).with("player", targetName));
-                return false;
+                return AcceptRequestResult.error("guild.not_member", PlaceholderContext.of(player).with("player", targetName));
             }
             PlayerData targetData = targetOpt.get();
-            Optional<GuildJoinRequest> requestOpt = context.guildJoinRequestDao.find(guildId, targetData.getUuid());
-            if (requestOpt.isEmpty()) {
-                context.send(player, "guild.joinaccept.error_no_request", MessageType.ERROR,
+            if (context.guildJoinRequestDao.find(guildId, targetData.getUuid()).isEmpty()) {
+                return AcceptRequestResult.error("guild.joinaccept.error_no_request",
                         PlaceholderContext.of(player).with("player", targetData.getName()));
-                return false;
             }
-            Player targetPlayer = Bukkit.getPlayer(targetData.getUuid());
-            if (targetPlayer == null) {
-                context.send(player, "guild.joinaccept.error_offline", MessageType.ERROR,
-                        PlaceholderContext.of(player).with("player", targetData.getName()));
-                return false;
-            }
-            GuildJoinManager.JoinCheckResult check = joinManager.canJoinGuild(targetPlayer, guildId);
+
+            GuildJoinManager.JoinCheckResult check = joinManager.canJoinGuild(targetData.getUuid(), targetData, guildId);
             if (!check.allowed()) {
                 PlaceholderContext ctx = PlaceholderContext.of(player).with("player", targetData.getName());
                 if (check.key().equals("guild.join.error_cooldown")) {
@@ -130,63 +121,66 @@ public class GuildRequestManager {
                     long remaining = Math.max(0, cooldownMinutes - (TimeUtil.currentEpochSeconds() - targetData.getLeftGuildAt()) / 60);
                     ctx.with("minutes", remaining);
                 }
-                context.send(player, check.key(), MessageType.ERROR, ctx);
-                return false;
+                return AcceptRequestResult.error(check.key(), ctx);
             }
-            context.guildJoinRequestDao.delete(guildId, targetData.getUuid());
-            GuildJoinManager.JoinResult joinResult = joinManager.executeJoinSync(targetPlayer, guild, guild.getTag());
-            joinManager.applyJoinEffects(targetPlayer, joinResult);
-            if (joinResult.success()) {
-                context.send(player, "guild.joinaccept.success", MessageType.SUCCESS,
-                        PlaceholderContext.of(player).with("player", targetData.getName()));
-            }
-            return joinResult.success();
+            return new AcceptRequestResult(true, guild, targetData.getUuid(), targetData.getName(), null, PlaceholderContext.empty());
         } catch (SQLException e) {
             context.plugin.getLogger().severe("Failed to accept join request: " + e.getMessage());
-            context.send(player, "guild.create.error_generic", MessageType.ERROR, PlaceholderContext.of(player));
-            return false;
+            return AcceptRequestResult.error("guild.create.error_generic", PlaceholderContext.of(player));
         }
     }
 
-    public boolean declineJoinRequest(Player player, String targetName) {
+    public CompletableFuture<DeclineRequestResult> declineJoinRequestAsync(Player player, String targetName) {
+        return context.databaseExecutor.supplyAsync(() -> prepareDeclineJoinRequest(player, targetName));
+    }
+
+    private DeclineRequestResult prepareDeclineJoinRequest(Player player, String targetName) {
         try {
             PlayerData data = context.getOrCreatePlayerData(player);
             if (data.getGuildId() == null) {
-                context.send(player, "guild.no_guild", MessageType.ERROR, PlaceholderContext.of(player));
-                return false;
+                return DeclineRequestResult.error("guild.no_guild", PlaceholderContext.of(player));
             }
             if (!context.isLeaderOrCoLeader(data.getRank())) {
-                context.send(player, "guild.joindecline.error_no_permission", MessageType.ERROR, PlaceholderContext.of(player));
-                return false;
+                return DeclineRequestResult.error("guild.joindecline.error_no_permission", PlaceholderContext.of(player));
             }
-            UUID guildId = data.getGuildId();
             Optional<PlayerData> targetOpt = context.resolveTargetData(targetName);
             if (targetOpt.isEmpty()) {
-                context.send(player, "guild.not_member", MessageType.ERROR, PlaceholderContext.of(player).with("player", targetName));
-                return false;
+                return DeclineRequestResult.error("guild.not_member", PlaceholderContext.of(player).with("player", targetName));
             }
             PlayerData targetData = targetOpt.get();
-            Optional<GuildJoinRequest> requestOpt = context.guildJoinRequestDao.find(guildId, targetData.getUuid());
-            if (requestOpt.isEmpty()) {
-                context.send(player, "guild.joindecline.error_no_request", MessageType.ERROR,
+            if (context.guildJoinRequestDao.find(data.getGuildId(), targetData.getUuid()).isEmpty()) {
+                return DeclineRequestResult.error("guild.joindecline.error_no_request",
                         PlaceholderContext.of(player).with("player", targetData.getName()));
-                return false;
             }
-            context.guildJoinRequestDao.delete(guildId, targetData.getUuid());
-            context.send(player, "guild.joindecline.success", MessageType.SUCCESS,
-                    PlaceholderContext.of(player).with("player", targetData.getName()));
-            return true;
+            context.guildJoinRequestDao.delete(data.getGuildId(), targetData.getUuid());
+            return new DeclineRequestResult(true, targetData.getName(), null, PlaceholderContext.empty());
         } catch (SQLException e) {
             context.plugin.getLogger().severe("Failed to decline join request: " + e.getMessage());
-            context.send(player, "guild.create.error_generic", MessageType.ERROR, PlaceholderContext.of(player));
-            return false;
+            return DeclineRequestResult.error("guild.create.error_generic", PlaceholderContext.of(player));
         }
     }
 
-    public record RequestListResult(boolean success, String guildName, String tag, List<GuildJoinRequest> requests,
-                                     String errorKey, PlaceholderContext errorContext) {
+    public record RequestListEntry(String playerName, long requestedAt) {
+    }
+
+    public record RequestListResult(boolean success, String guildName, String tag, List<RequestListEntry> requests,
+                                    String errorKey, PlaceholderContext errorContext) {
         public static RequestListResult error(String key, PlaceholderContext context) {
             return new RequestListResult(false, "?", "?", List.of(), key, context);
+        }
+    }
+
+    public record AcceptRequestResult(boolean success, Guild guild, UUID targetUuid, String targetName,
+                                      String errorKey, PlaceholderContext errorContext) {
+        public static AcceptRequestResult error(String key, PlaceholderContext context) {
+            return new AcceptRequestResult(false, null, null, null, key, context);
+        }
+    }
+
+    public record DeclineRequestResult(boolean success, String targetName, String errorKey,
+                                       PlaceholderContext errorContext) {
+        public static DeclineRequestResult error(String key, PlaceholderContext context) {
+            return new DeclineRequestResult(false, null, key, context);
         }
     }
 }

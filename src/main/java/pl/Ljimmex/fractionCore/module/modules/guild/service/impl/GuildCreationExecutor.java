@@ -84,7 +84,7 @@ public class GuildCreationExecutor {
             }
 
             int startingRadius = context.guildConfig.getInt("foundation.starting-radius", 16);
-            context.cuboidManager.createDefaultCuboid(guildId, world, center, startingRadius);
+            context.cuboidManager.createDefaultCuboid(guildId, world.getName(), center, startingRadius);
 
             createEggCube(center);
             founder.teleport(home);
@@ -168,7 +168,7 @@ public class GuildCreationExecutor {
                     context.playerDao.save(founderData);
                 }
 
-                context.cuboidManager.createDefaultCuboid(guildId, world, center, startingRadius);
+                context.cuboidManager.createDefaultCuboid(guildId, worldName, center, startingRadius);
 
                 return guildId;
             } catch (SQLException e) {

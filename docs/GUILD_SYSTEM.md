@@ -436,6 +436,7 @@ fractioncore.admin.module
 fractioncore.admin.lang.reload
 fractioncore.admin.reload
 fractioncore.admin.debug
+fractioncore.admin.plugin.reload
 ```
 
 ---

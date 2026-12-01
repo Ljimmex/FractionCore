@@ -4,13 +4,14 @@ import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
 import net.kyori.adventure.text.format.TextColor;
 import net.kyori.adventure.text.minimessage.MiniMessage;
-import java.util.Set;
 import org.bukkit.Bukkit;
 import org.bukkit.entity.Player;
-import pl.Ljimmex.fractionCore.config.ModuleConfig;
+import org.bukkit.plugin.java.JavaPlugin;
 import org.bukkit.scoreboard.Scoreboard;
 import org.bukkit.scoreboard.ScoreboardManager;
 import org.bukkit.scoreboard.Team;
+import pl.Ljimmex.fractionCore.config.ModuleConfig;
+import pl.Ljimmex.fractionCore.database.async.DatabaseExecutor;
 import pl.Ljimmex.fractionCore.database.dao.GuildDao;
 import pl.Ljimmex.fractionCore.database.dao.PlayerDao;
 import pl.Ljimmex.fractionCore.database.entity.Guild;
@@ -22,72 +23,126 @@ import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
+import java.util.logging.Level;
 
 public class GuildTagManager {
 
+    private final JavaPlugin plugin;
+    private final DatabaseExecutor databaseExecutor;
     private final PlayerDao playerDao;
     private final GuildDao guildDao;
     private final ModuleConfig guildConfig;
     private final GuildRelationManager relationManager;
     private final Map<UUID, Scoreboard> scoreboards = new HashMap<>();
 
-    public GuildTagManager(PlayerDao playerDao, GuildDao guildDao, ModuleConfig guildConfig,
-                           GuildRelationManager relationManager) {
+    public GuildTagManager(JavaPlugin plugin, DatabaseExecutor databaseExecutor, PlayerDao playerDao, GuildDao guildDao,
+                           ModuleConfig guildConfig, GuildRelationManager relationManager) {
+        this.plugin = plugin;
+        this.databaseExecutor = databaseExecutor;
         this.playerDao = playerDao;
         this.guildDao = guildDao;
         this.guildConfig = guildConfig;
         this.relationManager = relationManager;
     }
 
-    /**
-     * Refreshes the guild tag visibility for a single observer.
-     * Every online player with a guild is shown with a tag colored by relation.
-     */
     public void updatePlayerTag(Player player) {
-        Map<UUID, PlayerData> onlineData = loadOnlinePlayerData();
-        updatePlayerTag(player, onlineData);
+        scheduleUpdate(Set.of(player.getUniqueId()));
     }
 
-    private void updatePlayerTag(Player player, Map<UUID, PlayerData> onlineData) {
-        PlayerData observerData = onlineData.get(player.getUniqueId());
-        UUID observerGuildId = observerData != null ? observerData.getGuildId() : null;
+    public void updateTagsForGuild(UUID guildId) {
+        if (guildId != null) {
+            scheduleUpdate(null);
+        }
+    }
 
-        Scoreboard scoreboard = getOrCreateScoreboard(player);
+    public void updateAllTags() {
+        scheduleUpdate(null);
+    }
+
+    private void scheduleUpdate(Set<UUID> observerIds) {
+        List<OnlinePlayer> onlinePlayers = Bukkit.getOnlinePlayers().stream()
+                .map(player -> new OnlinePlayer(player.getUniqueId(), player.getName()))
+                .toList();
+        if (onlinePlayers.isEmpty()) {
+            return;
+        }
+
+        databaseExecutor.supplyAsync(() -> loadTagData(onlinePlayers))
+                .thenAccept(data -> Bukkit.getScheduler().runTask(plugin, () -> applyTagData(onlinePlayers, data, observerIds)))
+                .exceptionally(throwable -> {
+                    plugin.getLogger().log(Level.WARNING, "Failed to load guild tag data", throwable);
+                    return null;
+                });
+    }
+
+    private TagData loadTagData(List<OnlinePlayer> onlinePlayers) {
+        try {
+            Map<UUID, PlayerData> playerData = new HashMap<>();
+            for (OnlinePlayer player : onlinePlayers) {
+                playerDao.findByUuid(player.uuid()).ifPresent(data -> playerData.put(player.uuid(), data));
+            }
+
+            Set<UUID> guildIds = new HashSet<>();
+            for (PlayerData data : playerData.values()) {
+                if (data.getGuildId() != null) {
+                    guildIds.add(data.getGuildId());
+                }
+            }
+
+            Map<UUID, Guild> guilds = new HashMap<>();
+            for (UUID guildId : guildIds) {
+                guildDao.findById(guildId).ifPresent(guild -> guilds.put(guildId, guild));
+                relationManager.refreshRelationsForGuild(guildId);
+            }
+            return new TagData(playerData, guilds);
+        } catch (SQLException e) {
+            throw new IllegalStateException("Could not load guild tag data", e);
+        }
+    }
+
+    private void applyTagData(List<OnlinePlayer> onlinePlayers, TagData data, Set<UUID> observerIds) {
+        for (OnlinePlayer observer : onlinePlayers) {
+            if (observerIds != null && !observerIds.contains(observer.uuid())) {
+                continue;
+            }
+            Player player = Bukkit.getPlayer(observer.uuid());
+            if (player != null && player.isOnline()) {
+                updatePlayerTag(player, onlinePlayers, data);
+            }
+        }
+    }
+
+    private void updatePlayerTag(Player observer, List<OnlinePlayer> onlinePlayers, TagData data) {
+        PlayerData observerData = data.players().get(observer.getUniqueId());
+        UUID observerGuildId = observerData != null ? observerData.getGuildId() : null;
+        Scoreboard scoreboard = getOrCreateScoreboard(observer);
         Set<String> activeEntries = new HashSet<>();
 
-        for (Player target : Bukkit.getOnlinePlayers()) {
-            PlayerData targetData = onlineData.get(target.getUniqueId());
+        for (OnlinePlayer target : onlinePlayers) {
+            PlayerData targetData = data.players().get(target.uuid());
             if (targetData == null || targetData.getGuildId() == null) {
                 continue;
             }
-            UUID targetGuildId = targetData.getGuildId();
-            Optional<Guild> guildOpt;
-            try {
-                guildOpt = guildDao.findById(targetGuildId);
-            } catch (SQLException e) {
-                player.getServer().getLogger().warning("Failed to load guild for tag update: " + e.getMessage());
+            Guild guild = data.guilds().get(targetData.getGuildId());
+            if (guild == null) {
                 continue;
             }
-            if (guildOpt.isEmpty()) {
-                continue;
-            }
-            Guild guild = guildOpt.get();
-            boolean sameGuild = observerGuildId != null && observerGuildId.equals(targetGuildId);
-            GuildRank rank = targetData.getRank();
-            String rankLetter = sameGuild ? getRankLetter(rank) : "";
 
-            Team team = getOrCreateTeam(scoreboard, target.getUniqueId());
-            team.prefix(buildTeamPrefix(guild.getTag(), observerGuildId, targetGuildId, rank, rankLetter));
+            UUID targetGuildId = targetData.getGuildId();
+            boolean sameGuild = observerGuildId != null && observerGuildId.equals(targetGuildId);
+            String rankLetter = sameGuild ? getRankLetter(targetData.getRank()) : "";
+            Team team = getOrCreateTeam(scoreboard, target.uuid());
+            team.prefix(buildTeamPrefix(guild.getTag(), observerGuildId, targetGuildId, targetData.getRank(), rankLetter));
             team.color(resolveNameplateColor(observerGuildId, targetGuildId));
-            team.addEntry(target.getName());
-            activeEntries.add(target.getName());
+            team.addEntry(target.name());
+            activeEntries.add(target.name());
         }
 
-        // Remove stale entries and unregister empty teams
         for (Team team : new ArrayList<>(scoreboard.getTeams())) {
             for (String entry : new HashSet<>(team.getEntries())) {
                 if (!activeEntries.contains(entry)) {
@@ -97,32 +152,6 @@ public class GuildTagManager {
             if (team.getEntries().isEmpty()) {
                 team.unregister();
             }
-        }
-    }
-
-    /**
-     * Refreshes tags for all online members of the given guild.
-     */
-    public void updateTagsForGuild(UUID guildId) {
-        if (guildId == null) {
-            return;
-        }
-        Map<UUID, PlayerData> onlineData = loadOnlinePlayerData();
-        for (Player online : Bukkit.getOnlinePlayers()) {
-            PlayerData data = onlineData.get(online.getUniqueId());
-            if (data != null && guildId.equals(data.getGuildId())) {
-                updatePlayerTag(online, onlineData);
-            }
-        }
-    }
-
-    /**
-     * Refreshes tags for all online players.
-     */
-    public void updateAllTags() {
-        Map<UUID, PlayerData> onlineData = loadOnlinePlayerData();
-        for (Player online : new ArrayList<>(Bukkit.getOnlinePlayers())) {
-            updatePlayerTag(online, onlineData);
         }
     }
 
@@ -138,19 +167,6 @@ public class GuildTagManager {
             player.setScoreboard(manager.getMainScoreboard());
         }
         player.displayName(null);
-    }
-
-    private Map<UUID, PlayerData> loadOnlinePlayerData() {
-        Map<UUID, PlayerData> map = new HashMap<>();
-        for (Player player : Bukkit.getOnlinePlayers()) {
-            try {
-                Optional<PlayerData> dataOpt = playerDao.findByUuid(player.getUniqueId());
-                dataOpt.ifPresent(data -> map.put(player.getUniqueId(), data));
-            } catch (SQLException e) {
-                player.getServer().getLogger().warning("Failed to load player data for tag update: " + e.getMessage());
-            }
-        }
-        return map;
     }
 
     private Scoreboard getOrCreateScoreboard(Player player) {
@@ -182,7 +198,7 @@ public class GuildTagManager {
     }
 
     private Component buildTeamPrefix(String tag, UUID observerGuildId, UUID targetGuildId, GuildRank rank, String rankLetter) {
-        String color = relationManager.getColor(observerGuildId, targetGuildId);
+        String color = relationManager.getCachedColor(observerGuildId, targetGuildId);
         String colorPrefix = color != null ? color : "";
         String full;
         if (rankLetter != null && !rankLetter.isBlank()) {
@@ -229,7 +245,7 @@ public class GuildTagManager {
     }
 
     private NamedTextColor resolveNameplateColor(UUID observerGuildId, UUID targetGuildId) {
-        String colorString = relationManager.getColor(observerGuildId, targetGuildId);
+        String colorString = relationManager.getCachedColor(observerGuildId, targetGuildId);
         if (colorString == null || colorString.isBlank()) {
             return NamedTextColor.WHITE;
         }
@@ -258,7 +274,6 @@ public class GuildTagManager {
             return named;
         }
 
-        // Try hex colors (<#RRGGBB>, &#RRGGBB, #RRGGBB)
         String hex = colorString.replaceAll("[<>]", "").replace("&", "");
         if (hex.startsWith("#")) {
             TextColor textColor = TextColor.fromHexString(hex);
@@ -266,7 +281,6 @@ public class GuildTagManager {
                 return NamedTextColor.nearestTo(textColor);
             }
         }
-
         return NamedTextColor.WHITE;
     }
 
@@ -310,5 +324,11 @@ public class GuildTagManager {
             case MEMBER -> "member";
             case RECRUIT -> "recruit";
         };
+    }
+
+    private record OnlinePlayer(UUID uuid, String name) {
+    }
+
+    private record TagData(Map<UUID, PlayerData> players, Map<UUID, Guild> guilds) {
     }
 }

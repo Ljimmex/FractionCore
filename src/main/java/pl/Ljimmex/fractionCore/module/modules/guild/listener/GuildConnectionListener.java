@@ -3,14 +3,10 @@ package pl.Ljimmex.fractionCore.module.modules.guild.listener;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
-import org.bukkit.event.player.PlayerJoinEvent;
+import org.bukkit.event.player.AsyncPlayerPreLoginEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
 import pl.Ljimmex.fractionCore.module.modules.guild.service.GuildService;
 
-/**
- * Keeps the in-memory player guild cache warm by loading data when a player
- * joins and evicting it when they quit.
- */
 public class GuildConnectionListener implements Listener {
 
     private final GuildService guildService;
@@ -20,8 +16,8 @@ public class GuildConnectionListener implements Listener {
     }
 
     @EventHandler(priority = EventPriority.MONITOR)
-    public void onPlayerJoin(PlayerJoinEvent event) {
-        guildService.refreshPlayerCache(event.getPlayer().getUniqueId());
+    public void onPreLogin(AsyncPlayerPreLoginEvent event) {
+        guildService.refreshPlayerCache(event.getUniqueId());
     }
 
     @EventHandler(priority = EventPriority.MONITOR)

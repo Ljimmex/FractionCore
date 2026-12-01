@@ -120,6 +120,7 @@ public class GuildDisbandManager {
 
             UUID guildId = guild.getId();
             long now = TimeUtil.currentEpochSeconds();
+            CuboidData cuboid = context.cuboidManager.findCuboidByGuild(guildId).orElse(null);
 
             List<CostItem> refund = calculateRefund();
             List<PlayerData> members = clearGuildMembersData(guildId, now);
@@ -131,7 +132,7 @@ public class GuildDisbandManager {
                     .with("guild", guild.getName())
                     .with("tag", guild.getTag());
             Component broadcast = context.langManager.getMessage("guild.disband.broadcast", MessageType.INFO, ctx);
-            return new ConfirmDisbandResult(true, guild, refund, members, broadcast, null, PlaceholderContext.empty());
+            return new ConfirmDisbandResult(true, guild, cuboid, refund, members, broadcast, null, PlaceholderContext.empty());
         } catch (SQLException e) {
             context.plugin.getLogger().severe("Failed to disband guild: " + e.getMessage());
             return ConfirmDisbandResult.error("guild.create.error_generic", PlaceholderContext.of(player));
@@ -148,9 +149,9 @@ public class GuildDisbandManager {
         UUID guildId = guild.getId();
         pendingDisbands.remove(player.getUniqueId());
 
-        Optional<CuboidData> cuboidOpt = context.cuboidManager.findCuboidByGuild(guildId);
-        cuboidOpt.ifPresent(this::removeGuildEgg);
-        context.cuboidManager.deleteCuboid(guildId);
+        if (result.cuboid() != null) {
+            removeGuildEgg(result.cuboid());
+        }
 
         context.tagManager.updateAllTags();
 
@@ -185,11 +186,11 @@ public class GuildDisbandManager {
         return context.databaseExecutor.supplyAsync(() -> prepareConfirmDisbandData(player));
     }
 
-    public record ConfirmDisbandResult(boolean success, Guild guild, List<CostItem> refund,
-                                        List<PlayerData> members, Component broadcast,
-                                        String errorKey, PlaceholderContext errorContext) {
+    public record ConfirmDisbandResult(boolean success, Guild guild, CuboidData cuboid, List<CostItem> refund,
+                                       List<PlayerData> members, Component broadcast,
+                                       String errorKey, PlaceholderContext errorContext) {
         public static ConfirmDisbandResult error(String key, PlaceholderContext context) {
-            return new ConfirmDisbandResult(false, null, List.of(), List.of(), null, key, context);
+            return new ConfirmDisbandResult(false, null, null, List.of(), List.of(), null, key, context);
         }
     }
 
@@ -266,6 +267,7 @@ public class GuildDisbandManager {
         context.guildJoinRequestDao.deleteByGuild(guildId);
         context.guildBanDao.deleteByGuild(guildId);
         context.guildDao.delete(guildId);
+        context.cuboidManager.deleteCuboid(guildId);
     }
 
     private void removeGuildEgg(CuboidData cuboid) {

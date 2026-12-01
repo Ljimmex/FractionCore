@@ -20,6 +20,7 @@ import pl.Ljimmex.fractionCore.database.dao.GuildJoinRequestDao;
 import pl.Ljimmex.fractionCore.database.dao.GuildRelationDao;
 import pl.Ljimmex.fractionCore.database.dao.PlayerDao;
 import pl.Ljimmex.fractionCore.module.ModuleManager;
+import pl.Ljimmex.fractionCore.module.ModuleState;
 import pl.Ljimmex.fractionCore.module.modules.CuboidModule;
 import pl.Ljimmex.fractionCore.module.modules.DatabaseModule;
 import pl.Ljimmex.fractionCore.lang.LangManager;
@@ -60,27 +61,24 @@ public final class FractionCore extends JavaPlugin {
         moduleManager.loadConfiguration(configManager.getPluginConfig());
         moduleManager.enableModules();
 
-        DatabaseModule databaseModule = (DatabaseModule) moduleManager.getModule("database");
-        if (databaseModule == null) {
-            throw new IllegalStateException("Database module is required");
-        }
-        DatabaseExecutor databaseExecutor = databaseModule.getDatabaseExecutor();
-        GuildService guildService = createGuildService(databaseExecutor);
-        GuildModule guildModule = (GuildModule) moduleManager.getModule("guild");
-        if (guildModule != null) {
-            guildModule.setGuildService(guildService);
-        }
+        if (isModuleRunning("database") && isModuleRunning("lang") && isModuleRunning("guild")) {
+            DatabaseModule databaseModule = (DatabaseModule) moduleManager.getModule("database");
+            DatabaseExecutor databaseExecutor = databaseModule.getDatabaseExecutor();
+            GuildService guildService = createGuildService(databaseExecutor);
+            ((GuildModule) moduleManager.getModule("guild")).setGuildService(guildService);
 
-        CuboidModule cuboidModule = (CuboidModule) moduleManager.getModule("cuboid");
-        if (cuboidModule != null) {
-            cuboidModule.registerProtectionListener(guildService);
-        }
+            if (isModuleRunning("cuboid")) {
+                ((CuboidModule) moduleManager.getModule("cuboid")).registerProtectionListener(guildService);
+            }
 
-        LangManager langManager = ((LangModule) moduleManager.getModule("lang")).getLangManager();
-        GuildCommand guildCommand = new GuildCommand(this, moduleManager, guildService, langManager);
-        this.getLifecycleManager().registerEventHandler(LifecycleEvents.COMMANDS, event -> {
-            guildCommand.register(event.registrar());
-        });
+            LangManager langManager = ((LangModule) moduleManager.getModule("lang")).getLangManager();
+            GuildCommand guildCommand = new GuildCommand(this, moduleManager, guildService, langManager);
+            this.getLifecycleManager().registerEventHandler(LifecycleEvents.COMMANDS, event -> {
+                guildCommand.register(event.registrar());
+            });
+        } else {
+            getLogger().warning("Guild command and listeners are disabled because required modules are not running.");
+        }
 
         getServer().getPluginManager().registerEvents(new PlayerConnectionListener(configManager), this);
 
@@ -94,6 +92,10 @@ public final class FractionCore extends JavaPlugin {
             moduleManager.disableModules();
         }
         getLogger().info("FractionCore disabled.");
+    }
+
+    private boolean isModuleRunning(String name) {
+        return moduleManager.getModule(name) != null && moduleManager.getModule(name).getState() == ModuleState.RUNNING;
     }
 
     private void registerModules() {

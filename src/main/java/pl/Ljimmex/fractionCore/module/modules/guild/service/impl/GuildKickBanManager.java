@@ -247,8 +247,17 @@ public class GuildKickBanManager {
             String guildName = guildOpt.map(Guild::getName).orElse("?");
             String tag = guildOpt.map(Guild::getTag).orElse("?");
 
-            List<GuildBan> bans = context.guildBanDao.findByGuild(guildId);
-            return new BanListResult(true, guildName, tag, bans, null, PlaceholderContext.empty());
+            List<BanListEntry> bans = new java.util.ArrayList<>();
+            for (GuildBan ban : context.guildBanDao.findByGuild(guildId)) {
+                String targetName = context.playerDao.findByUuid(ban.getPlayerUuid())
+                        .map(PlayerData::getName)
+                        .orElse("?");
+                String bannerName = context.playerDao.findByUuid(ban.getBannedBy())
+                        .map(PlayerData::getName)
+                        .orElse("?");
+                bans.add(new BanListEntry(targetName, bannerName, ban.getReason(), ban.getBannedAt()));
+            }
+            return new BanListResult(true, guildName, tag, List.copyOf(bans), null, PlaceholderContext.empty());
         } catch (SQLException e) {
             context.plugin.getLogger().severe("Failed to show ban list: " + e.getMessage());
             return BanListResult.error("guild.create.error_generic", PlaceholderContext.of(player));
@@ -260,34 +269,27 @@ public class GuildKickBanManager {
             context.send(player, result.errorKey(), MessageType.ERROR, result.errorContext());
             return;
         }
-        try {
-            String guildName = result.guildName();
-            String tag = result.tag();
-            List<GuildBan> bans = result.bans();
-            if (bans.isEmpty()) {
-                context.send(player, "guild.banlist.empty", MessageType.INFO,
-                        PlaceholderContext.of(player).with("guild", guildName).with("tag", tag));
-                return;
-            }
+        String guildName = result.guildName();
+        String tag = result.tag();
+        List<BanListEntry> bans = result.bans();
+        if (bans.isEmpty()) {
+            context.send(player, "guild.banlist.empty", MessageType.INFO,
+                    PlaceholderContext.of(player).with("guild", guildName).with("tag", tag));
+            return;
+        }
 
-            context.send(player, "guild.banlist.header", MessageType.INFO,
-                    PlaceholderContext.of(player).with("guild", guildName).with("tag", tag).with("count", bans.size()));
-            for (GuildBan ban : bans) {
-                Optional<PlayerData> targetOpt = context.playerDao.findByUuid(ban.getPlayerUuid());
-                String targetName = targetOpt.map(PlayerData::getName).orElse("?");
-                PlayerData bannerData = context.playerDao.findByUuid(ban.getBannedBy()).orElse(null);
-                String bannerName = bannerData != null ? bannerData.getName() : "?";
-                String reason = ban.getReason() != null && !ban.getReason().isEmpty() ? ban.getReason() : context.langManager.getRawMessage("placeholders.not_available");
-                context.send(player, "guild.banlist.entry", MessageType.INFO,
-                        PlaceholderContext.of(player)
-                                .with("player", targetName)
-                                .with("banner", bannerName)
-                                .with("reason", reason != null ? reason : "N/A")
-                                .with("date", context.formatDate(ban.getBannedAt())));
-            }
-        } catch (SQLException e) {
-            context.plugin.getLogger().severe("Failed to render ban list: " + e.getMessage());
-            context.send(player, "guild.create.error_generic", MessageType.ERROR, PlaceholderContext.of(player));
+        context.send(player, "guild.banlist.header", MessageType.INFO,
+                PlaceholderContext.of(player).with("guild", guildName).with("tag", tag).with("count", bans.size()));
+        for (BanListEntry ban : bans) {
+            String reason = ban.reason() != null && !ban.reason().isEmpty()
+                    ? ban.reason()
+                    : context.langManager.getRawMessage("placeholders.not_available");
+            context.send(player, "guild.banlist.entry", MessageType.INFO,
+                    PlaceholderContext.of(player)
+                            .with("player", ban.targetName())
+                            .with("banner", ban.bannerName())
+                            .with("reason", reason != null ? reason : "N/A")
+                            .with("date", context.formatDate(ban.bannedAt())));
         }
     }
 
@@ -326,8 +328,11 @@ public class GuildKickBanManager {
         }
     }
 
-    public record BanListResult(boolean success, String guildName, String tag, List<GuildBan> bans,
-                                 String errorKey, PlaceholderContext errorContext) {
+    public record BanListEntry(String targetName, String bannerName, String reason, long bannedAt) {
+    }
+
+    public record BanListResult(boolean success, String guildName, String tag, List<BanListEntry> bans,
+                                String errorKey, PlaceholderContext errorContext) {
         public static BanListResult error(String key, PlaceholderContext context) {
             return new BanListResult(false, "?", "?", List.of(), key, context);
         }

@@ -6,6 +6,23 @@ This project adheres to [Semantic Versioning](https://semver.org/) and follows t
 
 ---
 
+## [Unreleased]
+
+### Changed
+- Standardized guild commands on asynchronous database operations, including invitations, join requests, cuboid flag listings, and guild-tag suggestions.
+- Guild nameplates now load player, guild, and relation data asynchronously, then apply scoreboard changes on the main server thread.
+- Removed the unused reflective Bukkit command registration path; commands consistently use Paper's Brigadier lifecycle API.
+
+### Fixed
+- Removed blocking JDBC calls from login, cuboid protection, chat rendering, guild creation validation, list rendering, broadcasts, and guild disbanding effects.
+- Prevented Bukkit player/inventory/world operations from running on database worker threads during guild creation and join-request acceptance.
+- Guild and cuboid listeners now respect module state and are unregistered/reregistered cleanly during disable, enable, and reload operations.
+- Declared the missing `fractioncore.admin.plugin.reload` permission.
+
+### Documentation
+- Reworked the README with accurate requirements, module status, installation, commands, and build instructions.
+- Added a comprehensive Polish manual testing guide covering gameplay, persistence, permissions, threading, and module lifecycle.
+
 ## [0.0.3] - 2026-06-21
 
 ### Added

@@ -117,16 +117,25 @@ public final class CommandHelper {
     public SuggestionProvider<CommandSourceStack> guildTags() {
         return (ctx, builder) -> {
             String remaining = builder.getRemainingLowerCase();
-            try {
-                for (var guild : guildService.getGuildDao().findAll()) {
-                    String tag = guild.getTag();
-                    if (tag.toLowerCase().startsWith(remaining)) {
-                        builder.suggest(tag);
-                    }
-                }
-            } catch (Exception ignored) {
-            }
-            return builder.buildFuture();
+            return guildService.getContext().getDatabaseExecutor().supplyAsync(() -> {
+                        try {
+                            return guildService.getGuildDao().findAll().stream().map(guild -> guild.getTag()).toList();
+                        } catch (Exception e) {
+                            throw new IllegalStateException("Could not load guild tag suggestions", e);
+                        }
+                    })
+                    .thenApply(tags -> {
+                        for (String tag : tags) {
+                            if (tag.toLowerCase().startsWith(remaining)) {
+                                builder.suggest(tag);
+                            }
+                        }
+                        return builder.build();
+                    })
+                    .exceptionally(throwable -> {
+                        plugin.getLogger().log(java.util.logging.Level.WARNING, "Failed to load guild tag suggestions", throwable);
+                        return builder.build();
+                    });
         };
     }
 
